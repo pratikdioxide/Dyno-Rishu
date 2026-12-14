@@ -218,7 +218,7 @@ export const MessageActionMenu = ({ getAnchorRect, isMine, onClose, onViewReacti
         {onViewReactions && (
           <Item
             icon={<Smile className="w-4 h-4" />}
-            label={reactionCount && reactionCount > 0 ? `View reactions (${reactionCount})` : "View reactions"}
+            label="View reactions"
             onClick={onViewReactions}
           />
         )}

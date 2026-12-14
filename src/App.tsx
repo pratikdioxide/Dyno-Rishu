@@ -5,6 +5,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { AuthProvider } from "@/contexts/AuthContext";
+import { ChatSkeleton } from "@/components/ChatSkeleton";
 
 const Index = lazy(() => import("./pages/Index"));
 const Settings = lazy(() => import("./pages/Settings"));
@@ -19,7 +20,7 @@ const App = () => (
       <Sonner />
       <AuthProvider>
         <BrowserRouter basename={import.meta.env.BASE_URL}>
-          <Suspense fallback={<div className="min-h-screen flex items-center justify-center bg-black"><div className="w-6 h-6 border-2 border-white border-t-transparent rounded-full animate-spin" /></div>}>
+          <Suspense fallback={<ChatSkeleton />}>
             <Routes>
               <Route path="/" element={<Index />} />
               <Route path="/settings" element={<Settings />} />

@@ -7,6 +7,7 @@ import type { UserProfile } from "@/components/chat/types";
 import { UserAvatar } from "@/components/chat/UserAvatar";
 import LoginPage from "@/components/LoginPage";
 import BannedPage from "@/components/BannedPage";
+import { SettingsSkeleton } from "@/components/ChatSkeleton";
 import {
   ArrowLeft,
   Camera,
@@ -202,11 +203,7 @@ const Settings = () => {
   }, [profile, isBanned, uploadingAvatar, uploadAvatarFile]);
 
   if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-black">
-        <div className="w-6 h-6 border-2 border-white border-t-transparent rounded-full animate-spin" />
-      </div>
-    );
+    return <SettingsSkeleton />;
   }
 
   if (!user || !profile) {
