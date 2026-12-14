@@ -441,15 +441,15 @@ const Settings = () => {
   };
 
   return (
-    <div className="min-h-screen bg-black text-white flex flex-col">
-      {/* Sticky Top Header */}
-      <header className="sticky top-0 z-10 h-14 border-b border-white/10 bg-black/95 backdrop-blur-sm">
-        <div className="max-w-5xl mx-auto h-full px-4 sm:px-8 flex items-center justify-between gap-4">
+    <div className="min-h-screen bg-black text-white">
+      {/* Fixed Top Header */}
+      <header className="fixed top-0 inset-x-0 z-20 h-14 border-b border-white/10 bg-black/95 backdrop-blur-sm">
+        <div className="w-full h-full px-4 sm:px-6 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => navigate("/")}
-              className="inline-flex items-center gap-2 px-2.5 py-1.5 -ml-2.5 rounded-lg text-sm font-medium text-neutral-300 hover:text-white hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 px-2.5 py-1.5 -ml-2 rounded-lg text-sm font-medium text-neutral-300 hover:text-white hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>Back to Chat</span>
@@ -469,62 +469,61 @@ const Settings = () => {
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-8 py-8 sm:py-12">
-        {/* Page Heading */}
-        <div className="pb-8 border-b border-white/10">
-          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white">
-            Account Settings
-          </h1>
-          <p className="text-sm text-neutral-400 mt-1.5">
-            Manage your public profile, sign-in email, and password for Dyno.
-          </p>
+      {/* Fixed Left Sidebar Panel (PC / Desktop) */}
+      <aside className="hidden md:flex fixed top-14 left-0 bottom-0 w-64 lg:w-72 border-r border-white/10 bg-black z-10 flex-col justify-between p-6 overflow-y-auto">
+        <div className="space-y-6">
+          {/* Compact User Identity */}
+          <div className="flex items-center gap-3 pb-5 border-b border-white/10">
+            <UserAvatar name={fullName || username} avatarUrl={avatarUrl} size="md" />
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-white truncate">{profile.full_name}</p>
+              <p className="text-xs text-neutral-400 truncate mt-0.5">
+                @{profile.username}
+                <span className="mx-1.5 text-neutral-600" aria-hidden="true">·</span>
+                <span>{profile.is_admin ? "Admin" : "Member"}</span>
+              </p>
+            </div>
+          </div>
+
+          {/* Navigation Links */}
+          <nav aria-label="Settings navigation" className="flex flex-col gap-1">
+            {NAV_ITEMS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => jumpToSection(item.id)}
+                className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
+                  activeSection === item.id
+                    ? "bg-white/10 text-white"
+                    : "text-neutral-400 hover:text-white hover:bg-white/5"
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </nav>
         </div>
 
-        {/* Two-Column Desktop Layout */}
-        <div className="flex flex-col md:flex-row gap-10 lg:gap-14 pt-8">
-          {/* Left Sticky Sidebar (Desktop) */}
-          <aside className="hidden md:flex md:w-56 shrink-0 flex-col gap-6">
-            <div className="sticky top-24 space-y-6">
-              {/* Compact User Identity */}
-              <div className="flex items-center gap-3 pb-5 border-b border-white/10">
-                <UserAvatar name={fullName || username} avatarUrl={avatarUrl} size="md" />
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-white truncate">{profile.full_name}</p>
-                  <p className="text-xs text-neutral-400 truncate mt-0.5">
-                    @{profile.username}
-                    <span className="mx-1.5 text-neutral-600" aria-hidden="true">·</span>
-                    <span>{profile.is_admin ? "Admin" : "Member"}</span>
-                  </p>
-                </div>
-              </div>
+        <div className="pt-4 border-t border-white/10 text-xs text-neutral-500 space-y-1">
+          <p>Role: {profile.is_admin ? "Founder (Admin)" : "Member"}</p>
+        </div>
+      </aside>
 
-              {/* Navigation Links */}
-              <nav aria-label="Settings navigation" className="flex flex-col gap-1">
-                {NAV_ITEMS.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => jumpToSection(item.id)}
-                    className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
-                      activeSection === item.id
-                        ? "bg-white/10 text-white"
-                        : "text-neutral-400 hover:text-white hover:bg-white/5"
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </nav>
+      {/* Main Content (offset right of fixed desktop sidebar) */}
+      <div className="pt-14 md:pl-64 lg:pl-72">
+        <main className="w-full max-w-3xl mx-auto px-4 sm:px-8 py-8 sm:py-12">
+          {/* Page Heading */}
+          <div className="pb-8 border-b border-white/10">
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white">
+              Account Settings
+            </h1>
+            <p className="text-sm text-neutral-400 mt-1.5">
+              Manage your public profile, sign-in email, and password for Dyno.
+            </p>
+          </div>
 
-              <div className="pt-4 border-t border-white/10 text-xs text-neutral-500 space-y-1">
-                <p>Role: {profile.is_admin ? "Founder (Admin)" : "Member"}</p>
-              </div>
-            </div>
-          </aside>
-
-          {/* Right Form Sections */}
-          <div className="flex-1 min-w-0 max-w-2xl space-y-12">
+          {/* Form Sections */}
+          <div className="pt-8 space-y-12">
             {/* Section 1: Public Profile */}
             <section id="settings-profile" className="scroll-mt-20 space-y-6">
               <div>
@@ -918,8 +917,8 @@ const Settings = () => {
               </button>
             </section>
           </div>
-        </div>
-      </main>
+        </main>
+      </div>
     </div>
   );
 };

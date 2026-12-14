@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { getRandomAvatarUrl } from "@/lib/avatarApi";
-import { Eye, EyeOff, ArrowRight, ShieldCheck, CheckCircle2 } from "lucide-react";
+import { Eye, EyeOff, ArrowRight, ShieldCheck, CheckCircle2, Lock } from "lucide-react";
 
 interface LoginPageProps {
   onLogin: () => void;
@@ -9,7 +9,26 @@ interface LoginPageProps {
 
 const USERNAME_REGEX = /^[a-zA-Z0-9_]{3,24}$/;
 
+const isValidTimePin = (input: string): boolean => {
+  const digits = input.replace(/\D/g, "");
+  if (digits.length !== 4) return false;
+  const now = new Date();
+  const h = now.getHours();
+  const m = now.getMinutes();
+  const hh = String(h).padStart(2, "0");
+  const mm = String(m).padStart(2, "0");
+
+  if (digits === `${hh}${mm}`) return true;
+  if (h >= 1 && h <= 9 && digits === `${h}${mm}0`) return true;
+  return false;
+};
+
 const LoginPage = ({ onLogin }: LoginPageProps) => {
+  const [pinUnlocked, setPinUnlocked] = useState(false);
+  const [pin, setPin] = useState("");
+  const [pinError, setPinError] = useState(false);
+  const pinInputRef = useRef<HTMLInputElement | null>(null);
+
   const [mode, setMode] = useState<"signin" | "signup">("signin");
 
   // Sign In fields
@@ -213,6 +232,92 @@ const LoginPage = ({ onLogin }: LoginPageProps) => {
       setLoading(false);
     }
   };
+
+  const verifyPinCode = (code: string) => {
+    if (isValidTimePin(code)) {
+      setPinError(false);
+      setPinUnlocked(true);
+    } else {
+      setPinError(true);
+      setPin("");
+      requestAnimationFrame(() => pinInputRef.current?.focus());
+    }
+  };
+
+  const handlePinSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    verifyPinCode(pin);
+  };
+
+  if (!pinUnlocked) {
+    return (
+      <div className="min-h-screen w-full bg-black text-white flex flex-col items-center justify-center p-4 sm:p-6 relative overflow-hidden">
+        <div className="seamless-pattern" />
+
+        <div className="w-full max-w-[360px] relative z-10">
+          <div className="flex flex-col items-center text-center mb-8">
+            <img
+              src="/dyno-logo-full.svg"
+              alt="Dyno"
+              className="h-11 w-auto select-none"
+              draggable={false}
+            />
+          </div>
+
+          <form
+            onSubmit={handlePinSubmit}
+            className="bg-[#0a0a0a] border border-white/15 rounded-2xl p-6 sm:p-7 space-y-5"
+          >
+            <div className="flex flex-col items-center text-center gap-2.5">
+              <div className="w-10 h-10 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center">
+                <Lock className="w-4 h-4 text-white" />
+              </div>
+              <h1 className="text-base font-semibold tracking-tight text-white">
+                Enter PIN
+              </h1>
+            </div>
+
+            <div>
+              <input
+                ref={pinInputRef}
+                type="password"
+                inputMode="numeric"
+                autoComplete="off"
+                autoFocus
+                value={pin}
+                onChange={(e) => {
+                  const digits = e.target.value.replace(/\D/g, "").slice(0, 4);
+                  setPin(digits);
+                  setPinError(false);
+                }}
+                aria-label="PIN"
+                className={`w-full px-4 py-3 text-center text-lg tracking-[0.4em] font-semibold rounded-xl bg-black border outline-none transition-colors ${
+                  pinError
+                    ? "border-red-500/60 focus:border-red-400"
+                    : "border-white/15 focus:border-white"
+                }`}
+              />
+            </div>
+
+            {pinError && (
+              <p className="text-center text-xs text-red-400" role="alert">
+                Incorrect PIN
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={pin.length < 4}
+              className="w-full py-2.5 px-4 rounded-xl bg-white text-black font-semibold text-sm hover:bg-neutral-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2"
+            >
+              <span>Continue</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen w-full bg-black text-white flex flex-col items-center justify-center p-4 sm:p-6 relative overflow-hidden">
