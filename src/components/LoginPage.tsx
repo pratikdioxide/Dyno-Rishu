@@ -122,6 +122,48 @@ const LoginPage = ({ onLogin }: LoginPageProps) => {
         return;
       }
 
+      // 1. Try serverless instant signup (creates pre-confirmed account when SUPABASE_SERVICE_ROLE_KEY is configured)
+      let createdViaServer = false;
+      try {
+        const apiRes = await fetch("/api/signup", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            full_name: cleanName,
+            username: cleanUsername,
+            email: cleanEmail,
+            password: signupPassword,
+          }),
+        });
+        const apiData = await apiRes.json().catch(() => ({}));
+        if (apiRes.ok && apiData?.ok) {
+          createdViaServer = true;
+        } else if (!apiData?.fallback && apiRes.status >= 400 && apiRes.status < 500 && apiData?.error) {
+          setError(apiData.error);
+          setLoading(false);
+          return;
+        }
+      } catch {
+        // Fall back to direct client signup below
+      }
+
+      if (createdViaServer) {
+        const { error: loginErr } = await supabase.auth.signInWithPassword({
+          email: cleanEmail,
+          password: signupPassword,
+        });
+        if (loginErr) {
+          setError(loginErr.message || "Account created, please sign in.");
+          setMode("signin");
+          setIdentifier(cleanUsername);
+          setLoading(false);
+          return;
+        }
+        onLogin();
+        return;
+      }
+
+      // 2. Standard client signup (works instantly when Confirm Email is disabled or auto-confirm SQL trigger is installed)
       const { data, error: signUpErr } = await supabase.auth.signUp({
         email: cleanEmail,
         password: signupPassword,
@@ -141,13 +183,26 @@ const LoginPage = ({ onLogin }: LoginPageProps) => {
 
       if (data.session) {
         onLogin();
-      } else {
-        setNotice("Account created. Check your email to confirm your address, then sign in.");
-        setMode("signin");
-        setIdentifier(cleanUsername);
-        setPassword("");
-        setLoading(false);
+        return;
       }
+
+      // 3. Auto-sign-in immediately (succeeds when the auto-confirm SQL trigger confirmed the row on insert)
+      const { error: autoLoginErr } = await supabase.auth.signInWithPassword({
+        email: cleanEmail,
+        password: signupPassword,
+      });
+
+      if (!autoLoginErr) {
+        onLogin();
+        return;
+      }
+
+      setError(
+        autoLoginErr.message?.toLowerCase().includes("confirm")
+          ? "Disable 'Confirm email' in Supabase Auth → Providers → Email (or run the auto-confirm SQL migration) for instant sign-up."
+          : autoLoginErr.message || "Could not sign in automatically."
+      );
+      setLoading(false);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Sign up failed.");
       setLoading(false);

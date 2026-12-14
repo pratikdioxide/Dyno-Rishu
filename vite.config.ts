@@ -79,6 +79,7 @@ export default defineConfig({
     makeApiDevMiddleware("/api/ai-reply", path.resolve(import.meta.dirname, "api/ai-reply.ts")),
     makeApiDevMiddleware("/api/ai-image", path.resolve(import.meta.dirname, "api/ai-image.ts")),
     makeApiDevMiddleware("/api/discord-backup", path.resolve(import.meta.dirname, "api/discord-backup.ts")),
+    makeApiDevMiddleware("/api/signup", path.resolve(import.meta.dirname, "api/signup.ts")),
     makeApiGetMiddleware("/api/pinterest-preview", path.resolve(import.meta.dirname, "api/pinterest-preview.ts")),
     makeApiGetMiddleware("/api/ping", path.resolve(import.meta.dirname, "api/ping.ts")),
   ],

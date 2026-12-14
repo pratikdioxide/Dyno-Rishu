@@ -19,9 +19,10 @@
 ## 1. Supabase Setup
 
 1. Create a new project at [supabase.com](https://supabase.com).
-2. Open the **SQL Editor** in your Supabase Dashboard and run the base schema (`supabase/schema.sql`) followed by these migrations:
-   - `supabase/migrations/20260815000000_dyno_multiuser.sql`
-   - `supabase/migrations/20260816000000_keepalive_pings.sql` (for UptimeRobot Supabase keep-alive with top-10 retention)
+2. **Automatic Migrations on Vercel Deploy (Recommended):**
+   - In Supabase Dashboard -> **Connect** -> **Session Pooler** (port `5432`), copy the PostgreSQL URI and add it as `DATABASE_URL` in **Vercel -> Settings -> Environment Variables**.
+   - Every Vercel deploy runs `npm run build`, which automatically applies any pending SQL files in `supabase/migrations/` (tracked in `public._dyno_migrations`) before building the app.
+   - *(Alternatively, you can run `supabase/migrations/20260815000000_dyno_multiuser.sql`, `20260816000000_keepalive_pings.sql`, and `20260817000000_auto_confirm_signup.sql` manually in the Supabase SQL Editor.)*
    
    This migration creates:
    - `public.profiles` with an atomic advisory-lock trigger so **only the 1st signed-up user** receives `is_admin = true` (and prevents any client from elevating `is_admin`).
@@ -36,7 +37,7 @@
    - `game_scores`
    - `mute_status`
    - `banned_users`
-4. In **Authentication -> Providers -> Email**, keep Email/Password enabled. (Optional: disable email confirmation during development if you want instant sign-up without clicking an email link.)
+4. In **Authentication -> Providers -> Email**, keep Email/Password enabled and toggle **Confirm email** **OFF** (or run `20260817000000_auto_confirm_signup.sql` / set `SUPABASE_SERVICE_ROLE_KEY` on Vercel) so users sign in immediately on sign-up without email verification.
 5. Copy your **Project URL** and **anon public key** from **Settings -> API**.
 
 ---
@@ -111,6 +112,8 @@ Dyno is pre-configured in `vercel.json` for zero-config full serverless deployme
 | --- | --- | --- | --- |
 | `VITE_SUPABASE_URL` | Yes | Client & Server | Your Supabase project URL (`https://xxxx.supabase.co`) |
 | `VITE_SUPABASE_PUBLISHABLE_KEY` | Yes | Client & Server | Your Supabase `anon` public API key |
+| `DATABASE_URL` | Recommended | Build / Server only | Supabase **Session Pooler** Postgres URI (port `5432`) to auto-run SQL migrations on every Vercel deploy |
+| `SUPABASE_SERVICE_ROLE_KEY` | Optional | Server only | Enables zero-verification instant sign-up via `/api/signup` even if Confirm Email is ON in Supabase |
 | `DISCORD_WEBHOOK_URL` | Recommended | Server only | Primary Discord Webhook URL for backing up all messages & media |
 | `DISCORD_IMAGES_WEBHOOK_URL` | Optional | Server only | Dedicated Discord Webhook URL for image/GIF/sticker backups |
 | `DISCORD_VIDEOS_WEBHOOK_URL` | Optional | Server only | Dedicated Discord Webhook URL for video backups |

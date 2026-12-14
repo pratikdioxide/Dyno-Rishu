@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite --config vite.config.ts --host 0.0.0.0 --port 3000",
-    "build": "vite build --config vite.config.ts",
+    "migrate": "node scripts/migrate.mjs",
+    "build": "node scripts/migrate.mjs && vite build --config vite.config.ts",
     "build:dev": "vite --config vite.config.ts --host 0.0.0.0 --port 3000",
     "serve": "vite preview --config vite.config.ts --host 0.0.0.0 --port 3000",
     "typecheck": "tsc -p tsconfig.json --noEmit",
@@ -81,6 +82,7 @@
     "@emoji-mart/react": "^1.1.1",
     "@supabase/supabase-js": "^2.105.3",
     "chess.js": "^1.4.0",
-    "emoji-mart": "^5.6.0"
+    "emoji-mart": "^5.6.0",
+    "pg": "^8.23.1"
   }
 }
