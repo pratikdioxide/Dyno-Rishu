@@ -115,6 +115,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   const [seenByModalMsg, setSeenByModalMsg] = useState<Message | null>(null);
   const lastReportedSeenMsgIdRef = useRef<string | null>(null);
   const messagesChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const moderationChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
 
   useEffect(() => {
     profilesMapRef.current = profilesMap;
@@ -818,7 +819,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     };
   }, [userDisplayName]);
 
-  // Realtime ban detection — eject current user immediately & keep admin panel in sync
+  // Realtime ban detection + instant moderation broadcast channel
   useEffect(() => {
     const banChannel = supabase
       .channel("dyno-ban-rt")
@@ -834,15 +835,56 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
           else next.delete(key);
           return next;
         });
-        if (key === userDisplayName.toLowerCase() && row.is_banned) {
+        if (!isAdmin && key === userDisplayName.toLowerCase() && row.is_banned) {
           onBanned?.({ reason: row.reason, banned_by: row.banned_by });
         }
       })
       .subscribe();
+
+    const modChannel = supabase
+      .channel("dyno-moderation-rt", { config: { broadcast: { self: false } } })
+      .on("broadcast", { event: "moderation" }, (payload) => {
+        const evt = payload.payload as
+          | { action?: string; targetUsername?: string; targetUserId?: string; reason?: string; actor?: string }
+          | undefined;
+        if (!evt?.action || !evt.targetUsername) return;
+        const key = evt.targetUsername.toLowerCase();
+        const isMe =
+          !isAdmin &&
+          (key === userDisplayName.toLowerCase() ||
+            (evt.targetUserId && evt.targetUserId === userId));
+
+        if (evt.action === "mute" || evt.action === "unmute") {
+          const muted = evt.action === "mute";
+          setMutedUsersSet((prev) => {
+            const next = new Set(prev);
+            if (muted) next.add(key);
+            else next.delete(key);
+            return next;
+          });
+          if (isMe) setIsMuted(muted);
+        } else if (evt.action === "ban" || evt.action === "unban") {
+          const banned = evt.action === "ban";
+          setBannedUsersSet((prev) => {
+            const next = new Set(prev);
+            if (banned) next.add(key);
+            else next.delete(key);
+            return next;
+          });
+          if (isMe && banned) {
+            onBanned?.({ reason: evt.reason || "Banned by admin", banned_by: evt.actor });
+          }
+        }
+      })
+      .subscribe();
+    moderationChannelRef.current = modChannel;
+
     return () => {
+      moderationChannelRef.current = null;
       supabase.removeChannel(banChannel);
+      supabase.removeChannel(modChannel);
     };
-  }, [userDisplayName, onBanned]);
+  }, [userDisplayName, userId, isAdmin, onBanned]);
 
   // useEffect to fetch missing game sessions (avoid side effects in render)
   useEffect(() => {
@@ -1174,7 +1216,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   }, [voicePreviewUrl, revokeTrackedObjectUrl]);
 
   const sendVoice = async () => {
-    if (!voiceBlob) return;
+    if (!voiceBlob || isMuted) return;
     setSending(true);
     try {
       const file = new File([voiceBlob], `voice-${Date.now()}.mp3`, { type: "audio/mpeg" });
@@ -1210,89 +1252,154 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     );
   };
 
+  const broadcastModeration = (payload: {
+    action: "mute" | "unmute" | "ban" | "unban";
+    targetUsername: string;
+    targetUserId: string;
+    reason?: string;
+  }) => {
+    moderationChannelRef.current?.send({
+      type: "broadcast",
+      event: "moderation",
+      payload: { ...payload, actor: userDisplayName },
+    });
+  };
+
+  const upsertMuteRecord = async (targetKey: string, isMutedFlag: boolean) => {
+    const nowIso = new Date().toISOString();
+    const record: DB["public"]["Tables"]["mute_status"]["Insert"] = isMutedFlag
+      ? { muted_user: targetKey, muted_by: userDisplayName, is_muted: true, muted_at: nowIso, unmuted_at: null }
+      : { muted_user: targetKey, muted_by: userDisplayName, is_muted: false, unmuted_at: nowIso };
+
+    const { error } = await supabase
+      .from("mute_status")
+      .upsert(record, { onConflict: "muted_user" });
+
+    if (!error) return;
+
+    // Fallback when unique constraint is absent or case differs in existing row
+    const { data: existing } = await supabase
+      .from("mute_status")
+      .select("id")
+      .ilike("muted_user", targetKey)
+      .maybeSingle();
+
+    if (existing?.id) {
+      const { error: updErr } = await supabase
+        .from("mute_status")
+        .update(record)
+        .eq("id", existing.id);
+      if (updErr) throw updErr;
+    } else {
+      const { error: insErr } = await supabase.from("mute_status").insert(record);
+      if (insErr) throw insErr;
+    }
+  };
+
+  const upsertBanRecord = async (targetKey: string, isBannedFlag: boolean, reason?: string) => {
+    const nowIso = new Date().toISOString();
+    const record = isBannedFlag
+      ? { banned_user: targetKey, banned_by: userDisplayName, is_banned: true, banned_at: nowIso, unbanned_at: null, reason: reason || "Banned by admin" }
+      : { banned_user: targetKey, banned_by: userDisplayName, is_banned: false, unbanned_at: nowIso };
+
+    const { error } = await (supabase as any)
+      .from("banned_users")
+      .upsert(record, { onConflict: "banned_user" });
+
+    if (!error) return;
+
+    // Fallback when unique constraint is absent or case differs in existing row
+    const { data: existing } = await (supabase as any)
+      .from("banned_users")
+      .select("id")
+      .ilike("banned_user", targetKey)
+      .maybeSingle();
+
+    if (existing?.id) {
+      const { error: updErr } = await (supabase as any)
+        .from("banned_users")
+        .update(record)
+        .eq("id", existing.id);
+      if (updErr) throw updErr;
+    } else {
+      const { error: insErr } = await (supabase as any).from("banned_users").insert(record);
+      if (insErr) throw insErr;
+    }
+  };
+
   const handleMuteUser = async (target: UserProfile) => {
-    if (!isAdmin || target.id === userId) return;
+    if (!isAdmin || target.id === userId || target.is_admin) return;
+    const key = target.username.toLowerCase();
     try {
-      await supabase.from("mute_status").upsert(
-        {
-          muted_user: target.username,
-          muted_by: userDisplayName,
-          is_muted: true,
-          muted_at: new Date().toISOString(),
-          unmuted_at: null,
-        },
-        { onConflict: "muted_user" }
-      );
-      setMutedUsersSet((prev) => new Set([...prev, target.username.toLowerCase()]));
+      await upsertMuteRecord(key, true);
+      setMutedUsersSet((prev) => new Set([...prev, key]));
+      broadcastModeration({ action: "mute", targetUsername: key, targetUserId: target.id });
       toast({ title: `${target.full_name} (@${target.username}) has been muted` });
-    } catch {
-      toast({ title: "Failed to mute member", variant: "destructive" });
+    } catch (err: unknown) {
+      toast({
+        title: "Failed to mute member",
+        description: err instanceof Error ? err.message : "Database permission error",
+        variant: "destructive",
+      });
     }
   };
 
   const handleUnmuteUser = async (target: UserProfile) => {
     if (!isAdmin) return;
+    const key = target.username.toLowerCase();
     try {
-      await supabase.from("mute_status").upsert(
-        {
-          muted_user: target.username,
-          muted_by: userDisplayName,
-          is_muted: false,
-          unmuted_at: new Date().toISOString(),
-        },
-        { onConflict: "muted_user" }
-      );
+      await upsertMuteRecord(key, false);
       setMutedUsersSet((prev) => {
         const next = new Set(prev);
-        next.delete(target.username.toLowerCase());
+        next.delete(key);
         return next;
       });
+      broadcastModeration({ action: "unmute", targetUsername: key, targetUserId: target.id });
       toast({ title: `${target.full_name} (@${target.username}) has been unmuted` });
-    } catch {
-      toast({ title: "Failed to unmute member", variant: "destructive" });
+    } catch (err: unknown) {
+      toast({
+        title: "Failed to unmute member",
+        description: err instanceof Error ? err.message : "Database permission error",
+        variant: "destructive",
+      });
     }
   };
 
   const handleBanUser = async (target: UserProfile, reason = "Banned by admin") => {
-    if (!isAdmin || target.id === userId) return;
+    if (!isAdmin || target.id === userId || target.is_admin) return;
+    const key = target.username.toLowerCase();
     try {
-      await (supabase as any).from("banned_users").upsert(
-        {
-          banned_user: target.username,
-          banned_by: userDisplayName,
-          is_banned: true,
-          banned_at: new Date().toISOString(),
-          reason,
-        },
-        { onConflict: "banned_user" }
-      );
-      setBannedUsersSet((prev) => new Set([...prev, target.username.toLowerCase()]));
+      await upsertBanRecord(key, true, reason);
+      setBannedUsersSet((prev) => new Set([...prev, key]));
+      broadcastModeration({ action: "ban", targetUsername: key, targetUserId: target.id, reason });
       toast({ title: `${target.full_name} (@${target.username}) has been banned` });
-    } catch {
-      toast({ title: "Failed to ban member", variant: "destructive" });
+    } catch (err: unknown) {
+      toast({
+        title: "Failed to ban member",
+        description: err instanceof Error ? err.message : "Database permission error",
+        variant: "destructive",
+      });
     }
   };
 
   const handleUnbanUser = async (target: UserProfile) => {
     if (!isAdmin) return;
+    const key = target.username.toLowerCase();
     try {
-      await (supabase as any).from("banned_users").upsert(
-        {
-          banned_user: target.username,
-          banned_by: userDisplayName,
-          is_banned: false,
-          unbanned_at: new Date().toISOString(),
-        },
-        { onConflict: "banned_user" }
-      );
+      await upsertBanRecord(key, false);
       setBannedUsersSet((prev) => {
         const next = new Set(prev);
-        next.delete(target.username.toLowerCase());
+        next.delete(key);
         return next;
       });
+      broadcastModeration({ action: "unban", targetUsername: key, targetUserId: target.id });
       toast({ title: `${target.full_name} (@${target.username}) has been unbanned` });
-    } catch {
-      toast({ title: "Failed to unban member", variant: "destructive" });
+    } catch (err: unknown) {
+      toast({
+        title: "Failed to unban member",
+        description: err instanceof Error ? err.message : "Database permission error",
+        variant: "destructive",
+      });
     }
   };
 
@@ -1871,11 +1978,16 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   };
 
   const sendMessage = async () => {
+    if (isMuted) {
+      toast({ title: "You are muted by an admin", variant: "destructive" });
+      return;
+    }
     const trimmed = text.trim();
     if (isAdmin) {
       const adminCmdMatch = trimmed.match(/^\/(mute|unmute|kick|ban|unban)\s+@?(\S+)/i);
       if (adminCmdMatch) {
-        const [, action, targetHandle] = adminCmdMatch;
+        const [, rawAction, targetHandle] = adminCmdMatch;
+        const action = rawAction.toLowerCase();
         const target = resolveTargetProfile(targetHandle);
         if (!target) {
           toast({ title: `Member "@${targetHandle}" not found`, variant: "destructive" });
@@ -3393,8 +3505,15 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                       : `${typingUsers.length} people typing…`}
                   </span>
                 ) : (
-                  <span className="truncate">
-                    {visibleOnlineUserIds.size} online · {Math.max(visibleMembers.length, visibleOnlineUserIds.size)} members
+                  <span className="inline-flex items-center gap-1.5 truncate">
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        visibleOnlineUserIds.size > 0 ? "bg-[#22c55e]" : "bg-neutral-600"
+                      }`}
+                    />
+                    <span className="truncate">
+                      {visibleOnlineUserIds.size} online · {Math.max(visibleMembers.length, visibleOnlineUserIds.size)} members
+                    </span>
                   </span>
                 )}
               </div>
@@ -3414,7 +3533,14 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                 <Users className="w-4 h-4 text-white" />
                 <div>
                   <p className="text-xs font-semibold text-white">Global Members</p>
-                  <p className="text-[10px] text-neutral-400">{visibleOnlineUserIds.size} online now</p>
+                  <p className="text-[10px] text-neutral-400 inline-flex items-center gap-1.5">
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                        visibleOnlineUserIds.size > 0 ? "bg-[#22c55e]" : "bg-neutral-600"
+                      }`}
+                    />
+                    <span>{visibleOnlineUserIds.size} online now</span>
+                  </p>
                 </div>
               </div>
               <RunCat state={typingUsers.length > 0 ? "running" : visibleOnlineUserIds.size > 0 ? "walking" : "sleeping"} size={32} className="shrink-0" />
@@ -3437,7 +3563,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                           <UserAvatar name={m.full_name} avatarUrl={m.avatar_url} size="sm" />
                           <span
                             className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[#0a0a0a] ${
-                              isOn ? "bg-white" : "bg-neutral-700"
+                              isOn ? "bg-[#22c55e]" : "bg-neutral-700"
                             }`}
                           />
                         </div>

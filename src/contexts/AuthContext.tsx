@@ -153,9 +153,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   useEffect(() => {
     if (!profile) return;
+    if (profile.is_admin) {
+      setIsBanned(false);
+      setBanInfo({});
+      return;
+    }
 
     const matchKeys = new Set(
-      [profile.id, profile.username.toLowerCase(), profile.full_name.toLowerCase()].filter(Boolean)
+      [profile.id.toLowerCase(), profile.username.toLowerCase(), profile.full_name.toLowerCase()].filter(Boolean)
     );
 
     const checkBanStatus = async () => {
@@ -207,8 +212,33 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       )
       .subscribe();
 
+    const modChannel = supabase
+      .channel("dyno-moderation-rt")
+      .on("broadcast", { event: "moderation" }, (payload) => {
+        const evt = payload.payload as
+          | { action?: string; targetUsername?: string; targetUserId?: string; reason?: string; actor?: string }
+          | undefined;
+        if (!evt) return;
+        const isMe =
+          (evt.targetUserId && evt.targetUserId.toLowerCase() === profile.id.toLowerCase()) ||
+          (evt.targetUsername && matchKeys.has(evt.targetUsername.toLowerCase()));
+        if (!isMe) return;
+        if (evt.action === "ban") {
+          setIsBanned(true);
+          setBanInfo({
+            reason: evt.reason || "Banned by admin",
+            banned_by: evt.actor,
+          });
+        } else if (evt.action === "unban") {
+          setIsBanned(false);
+          setBanInfo({});
+        }
+      })
+      .subscribe();
+
     return () => {
       supabase.removeChannel(channel);
+      supabase.removeChannel(modChannel);
     };
   }, [profile]);
 

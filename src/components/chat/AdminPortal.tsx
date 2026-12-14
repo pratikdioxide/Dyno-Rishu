@@ -112,7 +112,7 @@ export const AdminPortal = ({
                       <UserAvatar name={member.full_name} avatarUrl={member.avatar_url} size="sm" />
                       <span
                         className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[#0a0a0a] ${
-                          isOnline ? "bg-white" : "bg-neutral-700"
+                          isOnline ? "bg-[#22c55e]" : "bg-neutral-700"
                         }`}
                       />
                     </div>

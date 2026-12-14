@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -42,6 +42,7 @@ const Settings = () => {
   const [showPasswords, setShowPasswords] = useState(false);
 
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [isDraggingAvatar, setIsDraggingAvatar] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingEmail, setSavingEmail] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
@@ -60,6 +61,92 @@ const Settings = () => {
     setAvatarUrl(profile.avatar_url || "");
     setEmail(profile.email || "");
   }, [profile]);
+
+  const uploadAvatarFile = useCallback(
+    async (file: File) => {
+      if (!profile) return;
+      if (!file.type.startsWith("image/")) {
+        setProfileStatus({ type: "err", msg: "Please select or drop a valid image file (PNG, JPG, WebP, GIF)." });
+        return;
+      }
+      if (file.size > MAX_AVATAR_BYTES) {
+        setProfileStatus({ type: "err", msg: "Profile image must be 5 MB or smaller." });
+        return;
+      }
+
+      setUploadingAvatar(true);
+      setProfileStatus(null);
+
+      try {
+        const mimeExt = file.type.split("/")[1]?.replace("jpeg", "jpg") || "png";
+        const nameExt = file.name?.includes(".") ? file.name.split(".").pop() : "";
+        const ext = (nameExt || mimeExt || "png").toLowerCase().replace(/[^a-z0-9]/g, "") || "png";
+        const filePath = `${profile.id}/${Date.now()}.${ext}`;
+
+        let publicUrl = "";
+        const { error: avatarBucketErr } = await supabase.storage
+          .from("avatars")
+          .upload(filePath, file, { upsert: true, contentType: file.type });
+
+        if (!avatarBucketErr) {
+          const { data } = supabase.storage.from("avatars").getPublicUrl(filePath);
+          publicUrl = data.publicUrl;
+        } else {
+          const fallbackPath = `avatars/${filePath}`;
+          const { error: fallbackErr } = await supabase.storage
+            .from("chat-images")
+            .upload(fallbackPath, file, { upsert: true, contentType: file.type });
+          if (fallbackErr) throw fallbackErr;
+          const { data } = supabase.storage.from("chat-images").getPublicUrl(fallbackPath);
+          publicUrl = data.publicUrl;
+        }
+
+        setAvatarUrl(publicUrl);
+
+        const { data: updated, error: updateErr } = await supabase
+          .from("profiles")
+          .update({ avatar_url: publicUrl })
+          .eq("id", profile.id)
+          .select("*")
+          .single();
+
+        if (updateErr) throw updateErr;
+        setProfile(updated as UserProfile);
+        setProfileStatus({ type: "ok", msg: "Profile picture updated." });
+      } catch (err: unknown) {
+        setProfileStatus({
+          type: "err",
+          msg: err instanceof Error ? err.message : "Failed to upload avatar.",
+        });
+      } finally {
+        setUploadingAvatar(false);
+      }
+    },
+    [profile, setProfile]
+  );
+
+  // Support Ctrl+V / Cmd+V pasting an image anywhere on Settings to update profile DP
+  useEffect(() => {
+    if (!profile || isBanned) return;
+    const handlePaste = (e: ClipboardEvent) => {
+      if (uploadingAvatar) return;
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (item.kind === "file" && item.type.startsWith("image/")) {
+          const file = item.getAsFile();
+          if (file) {
+            e.preventDefault();
+            void uploadAvatarFile(file);
+            return;
+          }
+        }
+      }
+    };
+    window.addEventListener("paste", handlePaste);
+    return () => window.removeEventListener("paste", handlePaste);
+  }, [profile, isBanned, uploadingAvatar, uploadAvatarFile]);
 
   if (loading) {
     return (
@@ -96,60 +183,31 @@ const Settings = () => {
     const file = e.target.files?.[0];
     if (fileInputRef.current) fileInputRef.current.value = "";
     if (!file) return;
+    await uploadAvatarFile(file);
+  };
 
-    if (!file.type.startsWith("image/")) {
-      setProfileStatus({ type: "err", msg: "Please select a valid image file (PNG, JPG, WebP, GIF)." });
-      return;
+  const handleAvatarDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!isDraggingAvatar) setIsDraggingAvatar(true);
+  };
+
+  const handleAvatarDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setIsDraggingAvatar(false);
     }
-    if (file.size > MAX_AVATAR_BYTES) {
-      setProfileStatus({ type: "err", msg: "Profile image must be 5 MB or smaller." });
-      return;
-    }
+  };
 
-    setUploadingAvatar(true);
-    setProfileStatus(null);
-
-    try {
-      const ext = (file.name.split(".").pop() || "png").toLowerCase().replace(/[^a-z0-9]/g, "") || "png";
-      const filePath = `${profile.id}/${Date.now()}.${ext}`;
-
-      let publicUrl = "";
-      const { error: avatarBucketErr } = await supabase.storage
-        .from("avatars")
-        .upload(filePath, file, { upsert: true, contentType: file.type });
-
-      if (!avatarBucketErr) {
-        const { data } = supabase.storage.from("avatars").getPublicUrl(filePath);
-        publicUrl = data.publicUrl;
-      } else {
-        const fallbackPath = `avatars/${filePath}`;
-        const { error: fallbackErr } = await supabase.storage
-          .from("chat-images")
-          .upload(fallbackPath, file, { upsert: true, contentType: file.type });
-        if (fallbackErr) throw fallbackErr;
-        const { data } = supabase.storage.from("chat-images").getPublicUrl(fallbackPath);
-        publicUrl = data.publicUrl;
-      }
-
-      setAvatarUrl(publicUrl);
-
-      const { data: updated, error: updateErr } = await supabase
-        .from("profiles")
-        .update({ avatar_url: publicUrl })
-        .eq("id", profile.id)
-        .select("*")
-        .single();
-
-      if (updateErr) throw updateErr;
-      setProfile(updated as UserProfile);
-      setProfileStatus({ type: "ok", msg: "Profile picture updated." });
-    } catch (err: unknown) {
-      setProfileStatus({
-        type: "err",
-        msg: err instanceof Error ? err.message : "Failed to upload avatar.",
-      });
-    } finally {
-      setUploadingAvatar(false);
+  const handleAvatarDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDraggingAvatar(false);
+    if (uploadingAvatar) return;
+    const file = e.dataTransfer?.files?.[0];
+    if (file) {
+      await uploadAvatarFile(file);
     }
   };
 
@@ -436,8 +494,17 @@ const Settings = () => {
                 </p>
               </div>
 
-              {/* Avatar Row */}
-              <div className="flex flex-col sm:flex-row sm:items-center gap-5 pb-6 border-b border-white/10">
+              {/* Avatar Row — supports click, drag & drop, and Ctrl+V paste */}
+              <div
+                onDragOver={handleAvatarDragOver}
+                onDragLeave={handleAvatarDragLeave}
+                onDrop={handleAvatarDrop}
+                className={`flex flex-col sm:flex-row sm:items-center gap-5 p-4 rounded-2xl border transition-colors ${
+                  isDraggingAvatar
+                    ? "border-white bg-white/10 border-dashed"
+                    : "border-white/10 bg-[#0a0a0a]"
+                }`}
+              >
                 <div className="relative shrink-0 w-fit">
                   <UserAvatar name={fullName || username} avatarUrl={avatarUrl} size="xl" />
                   <button
@@ -491,6 +558,11 @@ const Settings = () => {
                       </button>
                     )}
                   </div>
+                  <p className="text-[11px] text-neutral-500 mt-2.5">
+                    {isDraggingAvatar
+                      ? "Drop image here to update your profile picture"
+                      : "Drag & drop an image here, or press Ctrl+V to paste from clipboard."}
+                  </p>
                 </div>
               </div>
 
