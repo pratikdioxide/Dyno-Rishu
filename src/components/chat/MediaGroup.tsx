@@ -18,22 +18,22 @@ export const MediaGroup = ({ items, onOpen }: Props) => {
   if (n === 0) return null;
   if (n === 1) {
     return (
-      <div className="rounded-xl overflow-hidden max-w-[260px]">
-        <Cell m={items[0]} onOpen={onOpen} className="aspect-square" />
+      <div className="rounded-xl overflow-hidden w-full max-w-[min(220px,60vw)] sm:max-w-[300px] max-h-[240px] sm:max-h-[320px]">
+        <Cell m={items[0]} onOpen={onOpen} className="aspect-square max-h-[240px] sm:max-h-[320px]" />
       </div>
     );
   }
   if (n === 2) {
     return (
-      <div className="grid grid-cols-2 gap-0.5 rounded-xl overflow-hidden max-w-[280px]">
+      <div className="grid grid-cols-2 gap-0.5 rounded-xl overflow-hidden w-full max-w-[min(228px,62vw)] sm:max-w-[320px] max-h-[180px] sm:max-h-[220px]">
         {items.map((m) => <Cell key={m.id} m={m} onOpen={onOpen} className="aspect-square" />)}
       </div>
     );
   }
   if (n === 3) {
     return (
-      <div className="grid grid-cols-2 gap-0.5 rounded-xl overflow-hidden max-w-[300px]" style={{ gridTemplateRows: "1fr 1fr" }}>
-        <div className="row-span-2"><Cell m={items[0]} onOpen={onOpen} className="h-full min-h-[180px]" /></div>
+      <div className="grid grid-cols-2 gap-0.5 rounded-xl overflow-hidden w-full max-w-[min(228px,62vw)] sm:max-w-[320px] max-h-[240px] sm:max-h-[320px]" style={{ gridTemplateRows: "1fr 1fr" }}>
+        <div className="row-span-2"><Cell m={items[0]} onOpen={onOpen} className="h-full min-h-[140px] sm:min-h-[180px]" /></div>
         <Cell m={items[1]} onOpen={onOpen} className="aspect-square" />
         <Cell m={items[2]} onOpen={onOpen} className="aspect-square" />
       </div>
@@ -42,9 +42,9 @@ export const MediaGroup = ({ items, onOpen }: Props) => {
   const shown = items.slice(0, 4);
   const extra = n - 4;
   return (
-    <div className="grid grid-cols-2 gap-0.5 rounded-xl overflow-hidden max-w-[300px]">
+    <div className="grid grid-cols-2 gap-0.5 rounded-xl overflow-hidden w-full max-w-[min(228px,62vw)] sm:max-w-[320px] max-h-[240px] sm:max-h-[320px]">
       {shown.map((m, i) => (
-        <div key={m.id} className="relative">
+        <div key={m.id} className="relative overflow-hidden">
           <Cell m={m} onOpen={onOpen} className="aspect-square" />
           {i === 3 && extra > 0 && (
             <button

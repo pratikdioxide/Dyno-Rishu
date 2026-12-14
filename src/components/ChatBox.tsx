@@ -2704,8 +2704,8 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
 
   // Chat content
   const chatContent = (
-    <div className="flex flex-col h-full">
-      <div ref={messagesContainerRef} className="flex-1 overflow-y-auto px-4 py-4 space-y-1 relative" style={{ overflowAnchor: "none" }}>
+    <div className="flex flex-col h-full w-full min-w-0 overflow-x-hidden">
+      <div ref={messagesContainerRef} className="flex-1 overflow-y-auto overflow-x-hidden px-3 sm:px-4 py-4 space-y-1 relative" style={{ overflowAnchor: "none" }}>
         {/* ── Infinite scroll: loading spinner + beginning-of-chat marker ── */}
         {loadingOlder && (
           <div className="flex justify-center py-3">
@@ -2836,7 +2836,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                 </div>
               )}
               <div
-                className={`flex ${isMine ? "justify-end" : "justify-start"} animate-message-in group ${isHighlighted ? "bg-white/10 rounded-xl transition-colors duration-500" : ""}`}
+                className={`flex min-w-0 max-w-full ${isMine ? "justify-end" : "justify-start"} animate-message-in group ${isHighlighted ? "bg-white/10 rounded-xl transition-colors duration-500" : ""}`}
                 onClick={() => !isFullInvisible && !isGame && !isCall && handleMsgTap(msg.id)}
               >
                 {!isMine && (
@@ -2868,8 +2868,8 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                     )}
                   </div>
                 )}
-                <div className="flex gap-1 max-w-[85%] sm:max-w-[65%] relative">
-                  <div className={`relative flex flex-col ${isMine ? "items-end" : "items-start"}`} ref={(el) => { bubbleRefs.current[msg.id] = el; }}>
+                <div className="flex gap-1 max-w-[84%] sm:max-w-[65%] min-w-0 relative">
+                  <div className={`relative flex flex-col min-w-0 max-w-full ${isMine ? "items-end" : "items-start"}`} ref={(el) => { bubbleRefs.current[msg.id] = el; }}>
                     {!isMine && shouldShowSenderHeader(i) && (
                       <div className="flex items-center gap-1.5 mb-1 ml-1">
                         {isAiReply ? (
@@ -2923,7 +2923,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                         createdAt={msg.created_at}
                       />
                     )}
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1 min-w-0 max-w-full">
                       {isMine && !isGame && !isCall && !isLeaderboard && (
                         <div className={`flex items-center gap-0.5 shrink-0 transition-all duration-150 origin-right ${tapVisibleMsgId === msg.id ? "opacity-100 scale-100" : "opacity-0 scale-90 group-hover:opacity-100 group-hover:scale-100"}`}>
                           {(msg.content || msg.image_url || msg.edited_at || msgReactions.length > 0) && (
@@ -2933,7 +2933,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                           <button onClick={(e) => { e.stopPropagation(); const rect = (e.currentTarget as HTMLElement).getBoundingClientRect(); setEmojiPickerState({ msgId: msg.id, isMine: true, rect }); }} className="p-1.5 text-muted-foreground hover:text-foreground rounded-full hover:bg-muted/60 transition-colors" aria-label="React"><IgSmileIcon className="w-4 h-4" /></button>
                         </div>
                       )}
-                      <div>
+                      <div className="min-w-0 max-w-full">
                     {isGroupMsg && groupMsgs ? (
                       (() => {
                         const anyViewOnce = groupMsgs.some(gm => (gm as any).is_view_once);
@@ -3007,10 +3007,10 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                         <p className="text-4xl leading-tight">{msg.content}</p>
                       </div>
                     ) : fileType === "gif" && msg.image_url ? (
-                      <div className={`flex flex-col ${isMine ? "items-end" : "items-start"}`}>
+                      <div className={`flex flex-col max-w-full ${isMine ? "items-end" : "items-start"}`}>
                         <ReplyPreviewBlock replyPreview={replyPreview} replierIsMine={isMine} msgIsMine={isMine} onJump={() => scrollToMessage(msg.reply_to_id!)} thumb={replyThumb} label={replyLabel} containerStyle="card" />
-                        <div className="relative inline-block cursor-pointer rounded-xl overflow-hidden" onClick={(e) => { e.stopPropagation(); setMediaViewer({ url: msg.image_url!, type: "image", msg }); }}>
-                          <img src={msg.image_url} alt="GIF" style={{ display: "block", maxWidth: 220, maxHeight: 180, borderRadius: 12 }} />
+                        <div className="relative inline-block max-w-full cursor-pointer rounded-xl overflow-hidden" onClick={(e) => { e.stopPropagation(); setMediaViewer({ url: msg.image_url!, type: "image", msg }); }}>
+                          <img src={msg.image_url} alt="GIF" className="block max-w-[min(200px,56vw)] sm:max-w-[240px] max-h-[180px] sm:max-h-[220px] w-auto h-auto rounded-xl object-contain" />
                           <span className="absolute top-1.5 left-1.5 text-[9px] font-bold px-1.5 py-0.5 rounded" style={{ background: "rgba(0,0,0,0.65)", color: "#fff", letterSpacing: "0.05em" }}>GIF</span>
                           <button
                             onClick={(e) => { e.stopPropagation(); void toggleStar(msg.image_url!, msg.image_url!, "", "gif"); }}
@@ -3022,10 +3022,10 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                         </div>
                       </div>
                     ) : fileType === "sticker" && msg.image_url ? (
-                      <div className={`flex flex-col ${isMine ? "items-end" : "items-start"}`}>
+                      <div className={`flex flex-col max-w-full ${isMine ? "items-end" : "items-start"}`}>
                         <ReplyPreviewBlock replyPreview={replyPreview} replierIsMine={isMine} msgIsMine={isMine} onJump={() => scrollToMessage(msg.reply_to_id!)} thumb={replyThumb} label={replyLabel} containerStyle="card" />
-                        <div className="relative inline-block cursor-pointer" onClick={(e) => { e.stopPropagation(); setMediaViewer({ url: msg.image_url!, type: "image", msg }); }}>
-                          <img src={msg.image_url} alt="Sticker" style={{ width: 130, height: 130, objectFit: "contain", display: "block", filter: "drop-shadow(0 2px 12px rgba(0,0,0,0.35))" }} />
+                        <div className="relative inline-block max-w-full cursor-pointer" onClick={(e) => { e.stopPropagation(); setMediaViewer({ url: msg.image_url!, type: "image", msg }); }}>
+                          <img src={msg.image_url} alt="Sticker" className="block w-[110px] h-[110px] sm:w-[130px] sm:h-[130px] max-w-full object-contain" style={{ filter: "drop-shadow(0 2px 12px rgba(0,0,0,0.35))" }} />
                           <button
                             onClick={(e) => { e.stopPropagation(); void toggleStar(msg.image_url!, msg.image_url!, "", "sticker"); }}
                             className="absolute top-1 right-1 rounded-full p-0.5"
@@ -3074,10 +3074,10 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                             );
                           }
                          return (
-                           <div className="relative inline-flex flex-col max-w-[260px] gap-1">
+                           <div className="relative inline-flex flex-col max-w-[min(220px,60vw)] sm:max-w-[320px] gap-1">
                              <ReplyPreviewBlock replyPreview={replyPreview} replierIsMine={isMine} msgIsMine={isMine} onJump={() => scrollToMessage(msg.reply_to_id!)} thumb={replyThumb} label={replyLabel} containerStyle="card" />
-                             <div className="rounded-xl overflow-hidden w-fit">
-                               <div className="relative overflow-hidden bg-black/20">
+                             <div className="rounded-xl overflow-hidden max-w-full w-fit">
+                               <div className="relative overflow-hidden bg-black/20 max-w-full">
                                  {isVOMedia && isMine && (
                                    <div className="absolute top-1 left-1 z-10 flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-black/60 text-white text-[10px] font-semibold leading-none pointer-events-none">
                                      <EyeOff className="w-2.5 h-2.5" />
@@ -3085,19 +3085,19 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                                    </div>
                                  )}
                                  {fileType === "video" ? (
-                                   <div className="cursor-pointer" onClick={(e) => { e.stopPropagation(); setMediaViewer({ url: msg.image_url!, type: "video", msg }); }}>
-                                     <video src={msg.image_url} className="block max-w-[260px] max-h-[300px]" preload="metadata" style={{ display: "block" }} />
+                                   <div className="cursor-pointer max-w-full" onClick={(e) => { e.stopPropagation(); setMediaViewer({ url: msg.image_url!, type: "video", msg }); }}>
+                                     <video src={msg.image_url} className="block max-w-[min(220px,60vw)] sm:max-w-[320px] max-h-[240px] sm:max-h-[340px] w-auto h-auto object-contain" preload="metadata" />
                                      <div className="absolute inset-0 flex items-center justify-center pointer-events-none"><div className="w-12 h-12 bg-black/50 rounded-full flex items-center justify-center"><Play className="w-6 h-6 text-white ml-0.5" /></div></div>
                                    </div>
                                  ) : fileType === "spoiler" ? (
-                                   <SpoilerImage msgId={msg.id} src={msg.image_url} className="block max-w-[260px] max-h-[300px]" onReveal={() => setMediaViewer({ url: msg.image_url!, type: "image", msg })} />
+                                   <SpoilerImage msgId={msg.id} src={msg.image_url} className="block max-w-[min(220px,60vw)] sm:max-w-[320px] max-h-[240px] sm:max-h-[340px] w-auto h-auto object-cover" onReveal={() => setMediaViewer({ url: msg.image_url!, type: "image", msg })} />
                                  ) : (
-                                   <img src={msg.image_url} alt="shared" className="block max-w-[260px] max-h-[300px] cursor-pointer" style={{ display: "block" }} onClick={(e) => { e.stopPropagation(); setMediaViewer({ url: msg.image_url!, type: "image", msg }); }} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setImgContextMenu({ x: e.clientX, y: e.clientY, url: msg.image_url! }); }} />
+                                   <img src={msg.image_url} alt="shared" className="block max-w-[min(220px,60vw)] sm:max-w-[320px] max-h-[240px] sm:max-h-[340px] w-auto h-auto object-contain cursor-pointer" onClick={(e) => { e.stopPropagation(); setMediaViewer({ url: msg.image_url!, type: "image", msg }); }} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setImgContextMenu({ x: e.clientX, y: e.clientY, url: msg.image_url! }); }} />
                                  )}
                                </div>
                              </div>
                              {msg.content && (
-                               <div className={`px-3 py-2 rounded-xl text-sm w-fit max-w-[260px] ${isAiReply ? "bg-[#0d0d0d] text-white self-start border border-white/15" : isMine ? "bg-white text-black self-end" : "bg-[#111111] text-white border border-white/15 self-start"}`}>
+                               <div className={`px-3 py-2 rounded-xl text-sm w-fit max-w-full break-words ${isAiReply ? "bg-[#0d0d0d] text-white self-start border border-white/15" : isMine ? "bg-white text-black self-end" : "bg-[#111111] text-white border border-white/15 self-start"}`}>
                                  <LinkifyText text={msg.content} isMine={isMine} createdAt={msg.created_at} />
                                </div>
                              )}
@@ -3168,29 +3168,29 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                         );
                       })()
                     ) : (
-                      <div className={`flex flex-col gap-0 ${isMine ? "items-end" : "items-start"}`}>
+                      <div className={`flex flex-col gap-0 min-w-0 max-w-full ${isMine ? "items-end" : "items-start"}`}>
                         <ReplyPreviewBlock replyPreview={replyPreview} replierIsMine={isMine} msgIsMine={isMine} onJump={() => scrollToMessage(msg.reply_to_id!)} thumb={replyThumb} label={replyLabel} containerStyle="bubble" />
-                      <div ref={(el) => { innerBubbleRefs.current[msg.id] = el; }} className={`rounded-2xl overflow-hidden max-w-[75vw] ${hasImageCaption ? "p-0 w-[260px]" : isEditing ? "px-3.5 py-2" : "px-3.5 py-2 w-fit"} ${isAiReply ? "bg-[#0d0d0d] text-white rounded-bl-md border border-white/15" : isMine ? "bg-chat-sent text-black rounded-br-md" : "bg-chat-received text-white rounded-bl-md"}`} style={{ overflowWrap: "break-word", wordBreak: "break-word", ...(isEditing && editBubbleWidth ? { width: editBubbleWidth } : {}) }}>
+                      <div ref={(el) => { innerBubbleRefs.current[msg.id] = el; }} className={`rounded-2xl overflow-hidden max-w-full ${hasImageCaption ? "p-0 w-[min(220px,60vw)] sm:w-[300px]" : isEditing ? "px-3.5 py-2" : "px-3.5 py-2 w-fit"} ${isAiReply ? "bg-[#0d0d0d] text-white rounded-bl-md border border-white/15" : isMine ? "bg-chat-sent text-black rounded-br-md" : "bg-chat-received text-white rounded-bl-md"}`} style={{ overflowWrap: "break-word", wordBreak: "break-word", ...(isEditing && editBubbleWidth ? { width: Math.min(editBubbleWidth, window.innerWidth - 96) } : {}) }}>
                         {msg.image_url && fileType === "video" && (
-                          <div className="relative rounded-lg overflow-hidden mb-1 cursor-pointer bg-black/20 max-w-[220px]" onClick={(e) => { e.stopPropagation(); setMediaViewer({ url: msg.image_url!, type: "video", msg }); }}>
-                            <video src={msg.image_url} className="max-w-full max-h-48 rounded-lg" preload="metadata" />
+                          <div className="relative rounded-lg overflow-hidden mb-1 cursor-pointer bg-black/20 max-w-[min(200px,56vw)] sm:max-w-[280px]" onClick={(e) => { e.stopPropagation(); setMediaViewer({ url: msg.image_url!, type: "video", msg }); }}>
+                            <video src={msg.image_url} className="max-w-full max-h-[220px] sm:max-h-[300px] rounded-lg object-contain" preload="metadata" />
                             <div className="absolute inset-0 flex items-center justify-center"><div className="w-10 h-10 bg-black/50 rounded-full flex items-center justify-center"><Play className="w-5 h-5 text-white ml-0.5" /></div></div>
                           </div>
                         )}
-                        {msg.image_url && fileType === "audio" && <div className="mb-1"><VoiceMessagePlayer url={msg.image_url} isMine={isMine} /></div>}
+                        {msg.image_url && fileType === "audio" && <div className="mb-1 max-w-full overflow-hidden"><VoiceMessagePlayer url={msg.image_url} isMine={isMine} /></div>}
                         {msg.image_url && fileType === "gif" && (
-                          <div className="relative mb-1 inline-block cursor-pointer" onClick={(e) => { e.stopPropagation(); setMediaViewer({ url: msg.image_url!, type: "image", msg }); }}>
-                            <img src={msg.image_url} alt="GIF" className="rounded-lg max-w-[220px] max-h-48" style={{ display: "block" }} />
+                          <div className="relative mb-1 inline-block max-w-full cursor-pointer" onClick={(e) => { e.stopPropagation(); setMediaViewer({ url: msg.image_url!, type: "image", msg }); }}>
+                            <img src={msg.image_url} alt="GIF" className="block rounded-lg max-w-[min(190px,54vw)] sm:max-w-[240px] max-h-[180px] sm:max-h-[220px] object-contain" />
                             <span className="absolute top-1.5 left-1.5 text-[9px] font-bold px-1.5 py-0.5 rounded" style={{ background: "rgba(0,0,0,0.6)", color: "#fff", letterSpacing: "0.05em" }}>GIF</span>
                           </div>
                         )}
                         {msg.image_url && fileType === "sticker" && (
-                          <div className="mb-1 cursor-pointer" onClick={(e) => { e.stopPropagation(); setMediaViewer({ url: msg.image_url!, type: "image", msg }); }}>
-                            <img src={msg.image_url} alt="Sticker" style={{ width: 120, height: 120, objectFit: "contain", display: "block", filter: "drop-shadow(0 2px 8px rgba(0,0,0,0.3))" }} />
+                          <div className="mb-1 max-w-full cursor-pointer" onClick={(e) => { e.stopPropagation(); setMediaViewer({ url: msg.image_url!, type: "image", msg }); }}>
+                            <img src={msg.image_url} alt="Sticker" className="block w-[108px] h-[108px] sm:w-[120px] sm:h-[120px] max-w-full object-contain" style={{ filter: "drop-shadow(0 2px 8px rgba(0,0,0,0.3))" }} />
                           </div>
                         )}
                         {msg.image_url && (fileType === "image" || !fileType) && (
-                          <img src={msg.image_url} alt="shared" className={`block cursor-pointer ${hasImageCaption ? "w-full" : "rounded-lg mb-1"}`} style={{ maxHeight: 300, objectFit: "cover", ...(hasImageCaption ? {} : { width: 220 }) }} onClick={(e) => { e.stopPropagation(); setMediaViewer({ url: msg.image_url!, type: "image", msg }); }} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setImgContextMenu({ x: e.clientX, y: e.clientY, url: msg.image_url! }); }} />
+                          <img src={msg.image_url} alt="shared" className={`block cursor-pointer max-h-[240px] sm:max-h-[320px] object-cover ${hasImageCaption ? "w-full" : "rounded-lg mb-1 max-w-[min(200px,56vw)] sm:max-w-[280px] w-full"}`} onClick={(e) => { e.stopPropagation(); setMediaViewer({ url: msg.image_url!, type: "image", msg }); }} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setImgContextMenu({ x: e.clientX, y: e.clientY, url: msg.image_url! }); }} />
                         )}
                         <div className={hasImageCaption ? "px-3.5 pt-1.5 pb-2" : ""}>
                         {isFullInvisible ? (

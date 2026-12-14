@@ -634,21 +634,21 @@ export const VoiceMessagePlayer = ({ url, isMine }: { url: string; isMine: boole
   };
 
   return (
-    <div className={`flex items-center gap-2.5 px-3 py-2.5 rounded-2xl ${isMine ? "bg-black/10" : "bg-white/10"} min-w-[220px] max-w-[252px]`}>
+    <div className={`flex items-center gap-2 sm:gap-2.5 px-2.5 sm:px-3 py-2 sm:py-2.5 rounded-2xl ${isMine ? "bg-black/10" : "bg-white/10"} w-[min(210px,56vw)] sm:w-[260px] max-w-full max-h-[68px] overflow-hidden`}>
       <audio ref={audioRef} src={url} preload="metadata" />
 
       <button
         onClick={togglePlay}
-        className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-all active:scale-90 ${
+        className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center shrink-0 transition-all active:scale-90 ${
           isMine ? "bg-black text-white hover:bg-black/85" : "bg-white text-black hover:bg-white/90"
         }`}
       >
-        {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
+        {isPlaying ? <Pause className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 ml-0.5" />}
       </button>
 
-      <div className="flex-1 flex flex-col gap-1 min-w-0">
+      <div className="flex-1 flex flex-col gap-1 min-w-0 overflow-hidden">
         <div
-          className="relative flex items-end gap-[1.5px] h-8 cursor-pointer select-none"
+          className="relative flex items-end gap-[1.5px] h-7 sm:h-8 w-full cursor-pointer select-none overflow-hidden"
           onClick={handleWaveformClick}
         >
           {waveformBars.map((h, i) => {
@@ -659,12 +659,11 @@ export const VoiceMessagePlayer = ({ url, isMine }: { url: string; isMine: boole
               <div
                 key={i}
                 className={[
-                  "rounded-full transition-colors duration-75",
+                  "flex-1 min-w-[1.5px] max-w-[3px] rounded-full transition-colors duration-75",
                   isPlayed ? (isMine ? "bg-black" : "bg-white") : (isMine ? "bg-black/25" : "bg-white/25"),
                   isNearPlayhead ? "voice-waveform-bar" : "",
                 ].join(" ")}
                 style={{
-                  width: "2.5px",
                   height: `${h}%`,
                   transformOrigin: "bottom",
                   animationDuration: isNearPlayhead ? `${0.38 + proximity * 0.07}s` : undefined,
@@ -804,7 +803,7 @@ export const FileMessageBubble = ({ url, fileType, fileName, fileSize, isMine }:
 
   return (
     <div
-      className={`w-56 rounded-2xl px-4 py-3 cursor-pointer transition-all hover:opacity-95 ${
+      className={`w-[min(220px,60vw)] sm:w-64 max-w-full rounded-2xl px-3.5 sm:px-4 py-3 cursor-pointer transition-all hover:opacity-95 ${
         isMine
           ? "rounded-br-md bg-white text-black border border-white/20"
           : "rounded-bl-md bg-[#111111] text-white border border-white/15"

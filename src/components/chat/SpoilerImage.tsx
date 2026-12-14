@@ -24,11 +24,11 @@ export const SpoilerImage = ({ msgId, src, className, style, onReveal }: Spoiler
   };
 
   return (
-    <div className="relative inline-block cursor-pointer" onClick={handleClick}>
+    <div className="relative inline-block max-w-full overflow-hidden cursor-pointer" onClick={handleClick}>
       <img
         src={src}
         alt="spoiler"
-        className={`${className ?? ""} transition-all duration-300 ${revealed ? "" : "blur-2xl scale-105"}`}
+        className={`${className ?? ""} max-w-full transition-all duration-300 ${revealed ? "" : "blur-2xl scale-105"}`}
         style={style}
       />
       {!revealed && (
