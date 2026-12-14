@@ -1,11 +1,136 @@
-<div align="center">
+# Dyno — Global Real-Time Chat
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+**Dyno** is a pure black-and-white (`#000000` / `#ffffff`), multi-user global chat web application built with **React, Vite, TypeScript, Supabase, and Vercel Serverless Functions**.
 
-  <h1>Built with AI Studio</h2>
+---
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+## Features
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+- **Monochrome Black & White Theme** — Pure `#000000` canvas with crisp `#ffffff` surfaces, contrast-tuned message bubbles, and custom black-and-white Dyno branding.
+- **Sign Up & Sign In (Username or Email)** — Users create an account with full name, unique username, email, and password, and can sign in using **either their username or email** plus password.
+- **Single Global Chat Room** — Every authenticated member joins one shared global chat with live presence, online member directory, multi-user typing indicators, sender avatars, replies, emoji reactions, media sharing (images, GIFs, videos, voice notes, files), and interactive multiplayer mini-games (`/rps`, `/ttt`, `/chess`, `/leaderboard`).
+- **First-User-Only Admin Panel** — The very first registered user is atomically granted `is_admin = true` at the database level. Only this founder account sees the Admin Panel (member mute/unmute, ban/unban, clear chat, storage overview, and Discord archive backup).
+- **User Profile & Account Settings** — Every user can update their profile picture (upload or URL), display name, username, email address, and password directly inside the app.
+- **Video Call ("Coming soon")** — Displayed in the header as a disabled **Coming soon** control.
+- **Full Serverless Vercel Architecture** — Static Vite SPA + zero-config Vercel Serverless API routes (`/api/*`) including native Discord backup for messages, images, GIFs, videos, audio, and files.
 
-</div>
+---
+
+## 1. Supabase Setup
+
+1. Create a new project at [supabase.com](https://supabase.com).
+2. Open the **SQL Editor** in your Supabase Dashboard and run the base schema (`supabase/schema.sql`) followed by the multi-user migration:
+   - `supabase/migrations/20260815000000_dyno_multiuser.sql`
+   
+   This migration creates:
+   - `public.profiles` with an atomic advisory-lock trigger so **only the 1st signed-up user** receives `is_admin = true` (and prevents any client from elevating `is_admin`).
+   - `public.resolve_login_email(identifier text)` RPC enabling login via **username or email**.
+   - Automatic email sync trigger (`handle_user_email_updated`) when a user updates their email in Profile Settings.
+   - Storage buckets: `avatars`, `chat-images`, and `chat-files` with authenticated upload/read policies.
+3. In **Database -> Replication**, ensure Realtime is enabled for:
+   - `messages`
+   - `message_reactions`
+   - `profiles`
+   - `game_sessions`
+   - `game_scores`
+   - `mute_status`
+   - `banned_users`
+4. In **Authentication -> Providers -> Email**, keep Email/Password enabled. (Optional: disable email confirmation during development if you want instant sign-up without clicking an email link.)
+5. Copy your **Project URL** and **anon public key** from **Settings -> API**.
+
+---
+
+## 2. Discord Backup Setup Guide (Messages, Images, Videos, Audio & Files)
+
+Dyno includes a built-in **Vercel Serverless Discord Backup API** (`/api/discord-backup`) that automatically backs up every new message and attachment in real time, and lets the Admin trigger a full historical archive backup at any time.
+
+### What Gets Backed Up
+- **Text messages** (sender name, `@username`, timestamp, reply context, and message content)
+- **Images & GIFs** (downloaded from storage and uploaded natively as Discord image attachments)
+- **Videos** (uploaded natively as playable Discord video attachments up to 24 MB; larger videos automatically include a rich embed + direct download link)
+- **Voice notes & Audio** (uploaded natively as playable Discord audio attachments)
+- **Documents & Files** (PDFs, ZIPs, code, spreadsheets, etc. uploaded natively as Discord file attachments)
+
+### Step-by-Step Discord Webhook Configuration
+
+1. **Create a Discord Server (or use an existing private server)**
+   - In Discord, click **+** on the left sidebar -> **Create My Own** -> **For me and my friends** -> name it e.g. `Dyno Backups`.
+
+2. **Create Backup Channel(s)**
+   - **Minimum setup (1 channel):** Create a text channel called `#dyno-backup`. All messages, images, videos, voice notes, and files will be backed up here.
+   - **Optional split-channel setup:** You can also create dedicated channels for media routing:
+     - `#chat-backup` (all text messages + fallback for everything)
+     - `#images-backup` (photos & GIFs)
+     - `#videos-backup` (videos)
+     - `#files-backup` (voice notes, PDFs, ZIPs, and other documents)
+
+3. **Create Webhook URL(s)**
+   - Hover over your backup channel and click the **Edit Channel** (gear) icon.
+   - Go to **Integrations** -> **Webhooks** -> **New Webhook**.
+   - Name it `Dyno Backup` and click **Copy Webhook URL**.
+   - Repeat for optional split channels if you want media separated by type.
+
+4. **Add Environment Variables (Server-Side Only)**
+   Add the copied webhook URL(s) to your `.env` (local) and **Vercel Project Settings -> Environment Variables** (production):
+
+   ```bash
+   # Required — primary channel for all chat backups
+   DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/YOUR_ID/YOUR_TOKEN
+
+   # Optional — route media types to separate Discord channels
+   DISCORD_IMAGES_WEBHOOK_URL=https://discord.com/api/webhooks/...
+   DISCORD_VIDEOS_WEBHOOK_URL=https://discord.com/api/webhooks/...
+   DISCORD_FILES_WEBHOOK_URL=https://discord.com/api/webhooks/...
+   ```
+
+   > **Security Note:** Never prefix your Discord webhook URLs with `VITE_`. Keeping them as server-only variables (`DISCORD_WEBHOOK_URL`, etc.) ensures they are never exposed in the browser bundle. Every request to `/api/discord-backup` also verifies the caller's Supabase JWT before forwarding anything to Discord.
+
+5. **Verify Live & Full Archive Backups**
+   - **Automatic real-time backup:** Send any text message, photo, video, voice note, or file in Dyno. Within a second, it will appear in your Discord backup channel with the native media attachment.
+   - **Full chat archive backup (Admin only):** Open the **Admin Panel** (available to the 1st registered user) and click **Backup All to Discord**, or type `/backup` in chat. Dyno will export every message and media attachment in chronological order with automatic Discord rate-limit handling.
+
+---
+
+## 3. Deploying Serverless on Vercel
+
+Dyno is pre-configured in `vercel.json` for zero-config full serverless deployment:
+- **Build Command:** `npm run build`
+- **Output Directory:** `dist/public`
+- **API Routes:** `/api/discord-backup`, `/api/ai-reply`, `/api/ai-image`, `/api/pinterest-preview` run automatically as Vercel Serverless Functions.
+- **SPA Routing:** Non-API paths rewrite cleanly to `/index.html`.
+
+### Deploy Steps
+1. Push this repository to GitHub, GitLab, or Bitbucket.
+2. Go to [vercel.com/new](https://vercel.com/new) and import the repository.
+3. Add the environment variables below under **Settings -> Environment Variables**:
+
+| Variable | Required | Scope | Description |
+| --- | --- | --- | --- |
+| `VITE_SUPABASE_URL` | Yes | Client & Server | Your Supabase project URL (`https://xxxx.supabase.co`) |
+| `VITE_SUPABASE_PUBLISHABLE_KEY` | Yes | Client & Server | Your Supabase `anon` public API key |
+| `DISCORD_WEBHOOK_URL` | Recommended | Server only | Primary Discord Webhook URL for backing up messages & media |
+| `DISCORD_IMAGES_WEBHOOK_URL` | Optional | Server only | Dedicated Discord Webhook URL for image/GIF backups |
+| `DISCORD_VIDEOS_WEBHOOK_URL` | Optional | Server only | Dedicated Discord Webhook URL for video backups |
+| `DISCORD_FILES_WEBHOOK_URL` | Optional | Server only | Dedicated Discord Webhook URL for audio/document backups |
+| `VITE_GIPHY_API_KEY` | Optional | Client | Enables GIF & Sticker search in the emoji picker |
+| `GROQ_API_KEY` / `OPENAI_API_KEY` | Optional | Server only | Enables `@ai` replies in `/api/ai-reply` |
+| `HF_API_KEY` | Optional | Server only | Enables `@ai-image` generation in `/api/ai-image` |
+
+4. Click **Deploy**. Your Dyno instance will be live globally on Vercel's serverless infrastructure.
+
+---
+
+## 4. Local Development
+
+```bash
+# 1. Install dependencies
+npm install
+
+# 2. Copy environment template and fill in your Supabase & Discord values
+cp .env.example .env
+
+# 3. Start the local dev server (includes /api/* middleware on port 3000)
+npm run dev
+```
+
+Open `http://localhost:3000`, create the first account (which automatically becomes the sole Admin), and start chatting.

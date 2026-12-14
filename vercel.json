@@ -1,0 +1,10 @@
+{
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist/public",
+  "rewrites": [
+    {
+      "source": "/((?!api/|assets/|dyno-logo|favicon|apple-touch-icon|robots\\.txt).*)",
+      "destination": "/index.html"
+    }
+  ]
+}
