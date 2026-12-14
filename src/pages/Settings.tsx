@@ -1,7 +1,8 @@
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
+import { AVATAR_STYLES, getRandomAvatarUrl, getSuggestedAvatarList } from "@/lib/avatarApi";
 import type { UserProfile } from "@/components/chat/types";
 import { UserAvatar } from "@/components/chat/UserAvatar";
 import LoginPage from "@/components/LoginPage";
@@ -15,6 +16,8 @@ import {
   LogOut,
   Eye,
   EyeOff,
+  Shuffle,
+  Sparkles,
 } from "lucide-react";
 
 const USERNAME_REGEX = /^[a-zA-Z0-9_]{3,24}$/;
@@ -43,6 +46,9 @@ const Settings = () => {
 
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [isDraggingAvatar, setIsDraggingAvatar] = useState(false);
+  const [avatarStyleFilter, setAvatarStyleFilter] = useState<string>("all");
+  const [avatarBatch, setAvatarBatch] = useState(0);
+  const [selectingSuggestedUrl, setSelectingSuggestedUrl] = useState<string | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingEmail, setSavingEmail] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
@@ -52,6 +58,50 @@ const Settings = () => {
   const [passwordStatus, setPasswordStatus] = useState<{ type: "ok" | "err"; msg: string } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const suggestedAvatars = useMemo(
+    () => getSuggestedAvatarList(avatarStyleFilter, avatarBatch, profile?.username),
+    [avatarStyleFilter, avatarBatch, profile?.username]
+  );
+
+  const applySuggestedAvatar = useCallback(
+    async (nextUrl: string) => {
+      if (!profile || uploadingAvatar || selectingSuggestedUrl) return;
+      setSelectingSuggestedUrl(nextUrl);
+      setProfileStatus(null);
+      try {
+        const { data: updated, error } = await supabase
+          .from("profiles")
+          .update({ avatar_url: nextUrl })
+          .eq("id", profile.id)
+          .select("*")
+          .single();
+
+        if (error) throw error;
+
+        supabase.auth
+          .updateUser({ data: { avatar_url: nextUrl } })
+          .catch(() => {});
+
+        setAvatarUrl(nextUrl);
+        setProfile(updated as UserProfile);
+        setProfileStatus({ type: "ok", msg: "Profile icon updated." });
+      } catch (err: unknown) {
+        setProfileStatus({
+          type: "err",
+          msg: err instanceof Error ? err.message : "Failed to update profile icon.",
+        });
+      } finally {
+        setSelectingSuggestedUrl(null);
+      }
+    },
+    [profile, uploadingAvatar, selectingSuggestedUrl, setProfile]
+  );
+
+  const handlePickRandomAvatar = useCallback(() => {
+    const randomUrl = getRandomAvatarUrl(profile?.username);
+    void applySuggestedAvatar(randomUrl);
+  }, [profile?.username, applySuggestedAvatar]);
 
   // Sync form fields when profile finishes loading
   useEffect(() => {
@@ -420,27 +470,6 @@ const Settings = () => {
           </p>
         </div>
 
-        {/* Mobile Section Nav */}
-        <nav
-          aria-label="Settings sections"
-          className="flex md:hidden items-center gap-1 py-4 border-b border-white/10 overflow-x-auto"
-        >
-          {NAV_ITEMS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => jumpToSection(item.id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                activeSection === item.id
-                  ? "bg-white text-black"
-                  : "text-neutral-400 hover:text-white hover:bg-white/10"
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </nav>
-
         {/* Two-Column Desktop Layout */}
         <div className="flex flex-col md:flex-row gap-10 lg:gap-14 pt-8">
           {/* Left Sticky Sidebar (Desktop) */}
@@ -563,6 +592,109 @@ const Settings = () => {
                       ? "Drop image here to update your profile picture"
                       : "Drag & drop an image here, or press Ctrl+V to paste from clipboard."}
                   </p>
+                </div>
+              </div>
+
+              {/* Suggested API Icons Gallery (DiceBear v9) */}
+              <div className="p-4 rounded-2xl border border-white/10 bg-[#0a0a0a] space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-white">Suggested Icons</h3>
+                    <p className="text-xs text-neutral-400 mt-0.5">
+                      Choose any icon from all available styles or pick a random one.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handlePickRandomAvatar}
+                      disabled={uploadingAvatar || Boolean(selectingSuggestedUrl)}
+                      className="px-3 py-1.5 rounded-lg bg-white text-black text-xs font-semibold hover:bg-neutral-200 disabled:opacity-40 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Random</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAvatarBatch((b) => b + 1)}
+                      disabled={uploadingAvatar || Boolean(selectingSuggestedUrl)}
+                      className="px-3 py-1.5 rounded-lg border border-white/15 text-xs font-medium text-neutral-300 hover:text-white hover:border-white/30 hover:bg-white/5 disabled:opacity-40 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Shuffle className="w-3.5 h-3.5" />
+                      <span>Shuffle</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Style Filter Tabs */}
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                  <button
+                    type="button"
+                    onClick={() => setAvatarStyleFilter("all")}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 border ${
+                      avatarStyleFilter === "all"
+                        ? "bg-white text-black border-white"
+                        : "bg-black text-neutral-400 border-white/10 hover:text-white hover:border-white/25"
+                    }`}
+                  >
+                    All ({AVATAR_STYLES.length})
+                  </button>
+                  {AVATAR_STYLES.map((style) => (
+                    <button
+                      key={style.id}
+                      type="button"
+                      onClick={() => setAvatarStyleFilter(style.id)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 border ${
+                        avatarStyleFilter === style.id
+                          ? "bg-white text-black border-white"
+                          : "bg-black text-neutral-400 border-white/10 hover:text-white hover:border-white/25"
+                      }`}
+                    >
+                      {style.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Icons Grid */}
+                <div className="grid grid-cols-5 sm:grid-cols-8 gap-2.5">
+                  {suggestedAvatars.map((item) => {
+                    const isSelected = avatarUrl === item.url;
+                    const isApplying = selectingSuggestedUrl === item.url;
+                    return (
+                      <button
+                        key={item.url}
+                        type="button"
+                        onClick={() => void applySuggestedAvatar(item.url)}
+                        disabled={uploadingAvatar || Boolean(selectingSuggestedUrl)}
+                        title={`${item.label} icon`}
+                        aria-label={`Use ${item.label} icon`}
+                        aria-pressed={isSelected}
+                        className={`group relative aspect-square rounded-full overflow-hidden bg-neutral-900 border transition-all focus:outline-none focus:ring-2 focus:ring-white ${
+                          isSelected
+                            ? "border-white ring-2 ring-white ring-offset-2 ring-offset-[#0a0a0a]"
+                            : "border-white/15 hover:border-white/60 hover:scale-105"
+                        }`}
+                      >
+                        <img
+                          src={item.url}
+                          alt={`${item.label} avatar`}
+                          loading="lazy"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                        {isApplying && (
+                          <span className="absolute inset-0 bg-black/70 flex items-center justify-center">
+                            <Loader2 className="w-4 h-4 text-white animate-spin" />
+                          </span>
+                        )}
+                        {isSelected && !isApplying && (
+                          <span className="absolute bottom-0.5 right-0.5 w-4 h-4 rounded-full bg-white text-black flex items-center justify-center shadow">
+                            <Check className="w-2.5 h-2.5 stroke-[3]" />
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 

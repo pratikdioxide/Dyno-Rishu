@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { getRandomAvatarUrl } from "@/lib/avatarApi";
 import { Eye, EyeOff, ArrowRight, ShieldCheck, CheckCircle2 } from "lucide-react";
 
 interface LoginPageProps {
@@ -122,6 +123,8 @@ const LoginPage = ({ onLogin }: LoginPageProps) => {
         return;
       }
 
+      const randomAvatarUrl = getRandomAvatarUrl(cleanUsername);
+
       // 1. Try serverless instant signup (creates pre-confirmed account when SUPABASE_SERVICE_ROLE_KEY is configured)
       let createdViaServer = false;
       try {
@@ -133,6 +136,7 @@ const LoginPage = ({ onLogin }: LoginPageProps) => {
             username: cleanUsername,
             email: cleanEmail,
             password: signupPassword,
+            avatar_url: randomAvatarUrl,
           }),
         });
         const apiData = await apiRes.json().catch(() => ({}));
@@ -171,6 +175,7 @@ const LoginPage = ({ onLogin }: LoginPageProps) => {
           data: {
             username: cleanUsername,
             full_name: cleanName,
+            avatar_url: randomAvatarUrl,
           },
         },
       });

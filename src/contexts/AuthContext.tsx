@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { getRandomAvatarUrl } from "@/lib/avatarApi";
 import type { UserProfile } from "@/components/chat/types";
 import type { User } from "@supabase/supabase-js";
 
@@ -14,7 +15,9 @@ const buildFallbackProfile = (u: User): UserProfile => {
       ? u.user_metadata.full_name.trim()
       : metaUsername;
   const metaAvatar =
-    typeof u.user_metadata?.avatar_url === "string" ? u.user_metadata.avatar_url : null;
+    typeof u.user_metadata?.avatar_url === "string" && u.user_metadata.avatar_url.trim()
+      ? u.user_metadata.avatar_url.trim()
+      : getRandomAvatarUrl(metaUsername);
 
   return {
     id: u.id,

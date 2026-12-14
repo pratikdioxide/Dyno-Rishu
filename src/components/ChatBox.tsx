@@ -3714,7 +3714,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                       }`}
                     />
                     <span className="truncate">
-                      {visibleOnlineUserIds.size} online · {Math.max(visibleMembers.length, visibleOnlineUserIds.size)} members
+                      {visibleOnlineUserIds.size} online
                     </span>
                   </span>
                 )}
@@ -3724,7 +3724,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
 
           {/* Members Directory Popover */}
           <div
-            className={`absolute top-full left-0 mt-3 z-[60] w-[270px] bg-[#0a0a0a] border border-white/15 rounded-2xl shadow-2xl overflow-hidden transition-all duration-200 origin-top-left ${
+            className={`absolute top-full left-0 mt-3 z-[60] w-[276px] bg-[#0a0a0a] border border-white/15 rounded-2xl shadow-2xl overflow-hidden transition-all duration-200 origin-top-left ${
               showPresencePopup
                 ? "opacity-100 scale-100 translate-y-0 pointer-events-auto"
                 : "opacity-0 scale-95 -translate-y-1 pointer-events-none"
@@ -3741,59 +3741,132 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                         visibleOnlineUserIds.size > 0 ? "bg-[#22c55e]" : "bg-neutral-600"
                       }`}
                     />
-                    <span>{visibleOnlineUserIds.size} online now</span>
+                    <span>{visibleOnlineUserIds.size} online</span>
                   </p>
                 </div>
               </div>
               <RunCat state={typingUsers.length > 0 ? "running" : visibleOnlineUserIds.size > 0 ? "walking" : "sleeping"} size={32} className="shrink-0" />
             </div>
 
-            <div className="max-h-[260px] overflow-y-auto divide-y divide-white/5">
-              {visibleMembers.length === 0 ? (
-                <div className="px-4 py-5 text-center text-xs text-neutral-500">
-                  No members online yet
+            {(() => {
+              const onlineMembers = visibleMembers
+                .filter((m) => visibleOnlineUserIds.has(m.id))
+                .sort((a, b) => a.full_name.localeCompare(b.full_name));
+              const offlineMembers = visibleMembers
+                .filter((m) => !visibleOnlineUserIds.has(m.id))
+                .sort((a, b) => a.full_name.localeCompare(b.full_name));
+
+              if (visibleMembers.length === 0) {
+                return (
+                  <div className="px-4 py-5 text-center text-xs text-neutral-500">
+                    No members yet
+                  </div>
+                );
+              }
+
+              return (
+                <div className="max-h-[320px] overflow-y-auto">
+                  {/* Online section */}
+                  <div>
+                    <div className="px-3.5 py-2 bg-white/[0.03] border-b border-white/5 flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-300">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#22c55e]" />
+                        Online
+                      </span>
+                      <span className="text-[10px] text-neutral-500 tabular-nums">
+                        {onlineMembers.length}
+                      </span>
+                    </div>
+                    {onlineMembers.length === 0 ? (
+                      <div className="px-3.5 py-3 text-[11px] text-neutral-500">
+                        No one online right now
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-white/5">
+                        {onlineMembers.map((m) => (
+                          <button
+                            type="button"
+                            key={m.id}
+                            onClick={() => {
+                              setShowPresencePopup(false);
+                              setProfileCardUser(m);
+                            }}
+                            className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left hover:bg-white/5 transition-colors cursor-pointer"
+                          >
+                            <div className="relative shrink-0">
+                              <UserAvatar name={m.full_name} avatarUrl={m.avatar_url} size="sm" />
+                              <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[#0a0a0a] bg-[#22c55e]" />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-xs font-medium text-white truncate">
+                                  {m.full_name}
+                                  {m.id === userId ? " (You)" : ""}
+                                </span>
+                              </div>
+                              <p className="text-[10px] text-neutral-500 truncate">
+                                @{m.username} · Online
+                              </p>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Offline section */}
+                  <div className="border-t border-white/10">
+                    <div className="px-3.5 py-2 bg-white/[0.03] border-b border-white/5 flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+                        <span className="w-1.5 h-1.5 rounded-full bg-neutral-600" />
+                        Offline
+                      </span>
+                      <span className="text-[10px] text-neutral-500 tabular-nums">
+                        {offlineMembers.length}
+                      </span>
+                    </div>
+                    {offlineMembers.length === 0 ? (
+                      <div className="px-3.5 py-3 text-[11px] text-neutral-500">
+                        Everyone is online
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-white/5">
+                        {offlineMembers.map((m) => {
+                          const lastActiveTxt = formatLastActive(getLastActiveForProfile(m));
+                          return (
+                            <button
+                              type="button"
+                              key={m.id}
+                              onClick={() => {
+                                setShowPresencePopup(false);
+                                setProfileCardUser(m);
+                              }}
+                              className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left hover:bg-white/5 transition-colors cursor-pointer opacity-80 hover:opacity-100"
+                            >
+                              <div className="relative shrink-0">
+                                <UserAvatar name={m.full_name} avatarUrl={m.avatar_url} size="sm" />
+                                <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[#0a0a0a] bg-neutral-700" />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-xs font-medium text-neutral-300 truncate">
+                                    {m.full_name}
+                                    {m.id === userId ? " (You)" : ""}
+                                  </span>
+                                </div>
+                                <p className="text-[10px] text-neutral-500 truncate">
+                                  @{m.username} · {lastActiveTxt ? `Active ${lastActiveTxt}` : "Offline"}
+                                </p>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              ) : (
-                visibleMembers
-                  .slice()
-                  .sort((a, b) => Number(visibleOnlineUserIds.has(b.id)) - Number(visibleOnlineUserIds.has(a.id)))
-                  .map((m) => {
-                    const isOn = visibleOnlineUserIds.has(m.id);
-                    const lastActiveTxt = !isOn ? formatLastActive(getLastActiveForProfile(m)) : null;
-                    return (
-                      <button
-                        type="button"
-                        key={m.id}
-                        onClick={() => {
-                          setShowPresencePopup(false);
-                          setProfileCardUser(m);
-                        }}
-                        className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left hover:bg-white/5 transition-colors cursor-pointer"
-                      >
-                        <div className="relative shrink-0">
-                          <UserAvatar name={m.full_name} avatarUrl={m.avatar_url} size="sm" />
-                          <span
-                            className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[#0a0a0a] ${
-                              isOn ? "bg-[#22c55e]" : "bg-neutral-700"
-                            }`}
-                          />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-xs font-medium text-white truncate">
-                              {m.full_name}
-                              {m.id === userId ? " (You)" : ""}
-                            </span>
-                          </div>
-                          <p className="text-[10px] text-neutral-500 truncate">
-                            @{m.username} · {isOn ? "Online" : lastActiveTxt ? `Active ${lastActiveTxt}` : "Offline"}
-                          </p>
-                        </div>
-                      </button>
-                    );
-                  })
-              )}
-            </div>
+              );
+            })()}
           </div>
         </div>
 

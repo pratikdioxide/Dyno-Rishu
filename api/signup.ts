@@ -9,12 +9,32 @@ export const config = { runtime: "nodejs" };
 
 const USERNAME_REGEX = /^[a-zA-Z0-9_]{3,24}$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const DICEBEAR_STYLES = [
+  "bottts-neutral",
+  "adventurer-neutral",
+  "thumbs",
+  "notionists-neutral",
+  "shapes",
+  "fun-emoji",
+  "lorelei-neutral",
+  "pixel-art-neutral",
+  "avataaars-neutral",
+  "identicon",
+];
 
 interface SignupBody {
   full_name?: unknown;
   username?: unknown;
   email?: unknown;
   password?: unknown;
+  avatar_url?: unknown;
+}
+
+function buildFallbackAvatarUrl(username: string): string {
+  const style = DICEBEAR_STYLES[Math.floor(Math.random() * DICEBEAR_STYLES.length)];
+  const entropy = Math.random().toString(36).slice(2, 8);
+  const seed = encodeURIComponent(`${username}-${entropy}`);
+  return `https://api.dicebear.com/9.x/${style}/svg?seed=${seed}`;
 }
 
 export default async function handler(req: any, res: any) {
@@ -43,6 +63,11 @@ export default async function handler(req: any, res: any) {
   const username = typeof body.username === "string" ? body.username.trim().replace(/^@+/, "").toLowerCase() : "";
   const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
   const password = typeof body.password === "string" ? body.password : "";
+  const rawAvatarUrl = typeof body.avatar_url === "string" ? body.avatar_url.trim() : "";
+  const avatarUrl =
+    rawAvatarUrl.length <= 500 && /^https:\/\//i.test(rawAvatarUrl)
+      ? rawAvatarUrl
+      : buildFallbackAvatarUrl(username || "dyno");
 
   if (fullName.length < 2 || fullName.length > 40) {
     res.status(400).json({ error: "Enter your full name (2–40 characters)." });
@@ -97,6 +122,7 @@ export default async function handler(req: any, res: any) {
         user_metadata: {
           username,
           full_name: fullName,
+          avatar_url: avatarUrl,
         },
       }),
       signal: AbortSignal.timeout(10000),
