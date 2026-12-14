@@ -324,7 +324,7 @@ const Settings = () => {
   return (
     <div className="min-h-screen bg-black text-white flex flex-col">
       {/* Sticky Top Header */}
-      <header className="sticky top-0 z-30 h-14 border-b border-white/10 bg-black/95 backdrop-blur-sm">
+      <header className="sticky top-0 z-10 h-14 border-b border-white/10 bg-black/95 backdrop-blur-sm">
         <div className="max-w-5xl mx-auto h-full px-4 sm:px-8 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button

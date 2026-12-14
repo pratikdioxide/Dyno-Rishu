@@ -193,6 +193,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   const [showEmojiGifPicker, setShowEmojiGifPicker] = useState(false);
   const emojiGifPickerRef = useRef<EmojiGifPickerHandle>(null);
   const [showPresencePopup, setShowPresencePopup] = useState(false);
+  const [showVideoCallPopup, setShowVideoCallPopup] = useState(false);
   const [imageFiles, setImageFiles] = useState<File[]>([]);
   const [imagePreviews, setImagePreviews] = useState<string[]>([]);
   const [nextViewOnce, setNextViewOnce] = useState(false);
@@ -231,6 +232,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     }
   }, [userId, starredUrls]);
   const presencePopupRef = useRef<HTMLDivElement>(null);
+  const videoCallPopupRef = useRef<HTMLDivElement>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
@@ -311,6 +313,18 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     document.addEventListener("mousedown", handler);
     return () => document.removeEventListener("mousedown", handler);
   }, [showPresencePopup]);
+
+  // Close video call dropdown on outside click
+  useEffect(() => {
+    if (!showVideoCallPopup) return;
+    const handler = (e: MouseEvent) => {
+      if (videoCallPopupRef.current && !videoCallPopupRef.current.contains(e.target as Node)) {
+        setShowVideoCallPopup(false);
+      }
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [showVideoCallPopup]);
 
   useEffect(() => {
     if (unreadCount > 0 && !tabFocused) {
@@ -2182,7 +2196,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   // Chat content
   const chatContent = (
     <div className="flex flex-col h-full">
-      <div ref={messagesContainerRef} className="flex-1 overflow-y-auto px-4 py-4 space-y-1 relative z-10" style={{ overflowAnchor: "none" }}>
+      <div ref={messagesContainerRef} className="flex-1 overflow-y-auto px-4 py-4 space-y-1 relative" style={{ overflowAnchor: "none" }}>
         {/* ── Infinite scroll: loading spinner + beginning-of-chat marker ── */}
         {loadingOlder && (
           <div className="flex justify-center py-3">
@@ -2909,7 +2923,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
         </div>
       )}
 
-      <div className={`px-3 shrink-0 relative z-10 ${(replyTo || imagePreview || imageFiles.length > 0 || (voicePreviewUrl && !isRecording)) ? "pb-3 pt-0" : "py-3"}`}>
+      <div className={`px-3 shrink-0 relative ${(replyTo || imagePreview || imageFiles.length > 0 || (voicePreviewUrl && !isRecording)) ? "pb-3 pt-0" : "py-3"}`}>
         {showSlashMenu && <SlashCommandMenu filter={text} onSelect={handleSlashSelect} isAdmin={isAdmin} />}
         {isMuted ? (
           <div className="flex items-center justify-center gap-2 bg-red-500/10 border border-red-500/30 rounded-full px-4 py-3 mx-auto max-w-2xl">
@@ -3063,12 +3077,15 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
         />
       )}
 
-      {/* Header */}
-      <div className={`flex items-center justify-between gap-2 px-4 py-3 bg-black border-b border-white/10 shrink-0 relative z-[50000]${isAdmin ? " sm:ml-[260px]" : ""}`}>
+      {/* Header — lowest layer above background so every popup/modal renders above it */}
+      <div className={`flex items-center justify-between gap-2 px-4 py-3 bg-black border-b border-white/10 shrink-0 relative${isAdmin ? " sm:ml-[260px]" : ""}`}>
         <div ref={presencePopupRef} className="relative flex items-center gap-3 min-w-0">
           {/* Clickable trigger: Dyno logo + Global Chat + online count */}
           <button
-            onClick={() => setShowPresencePopup((p) => !p)}
+            onClick={() => {
+              setShowVideoCallPopup(false);
+              setShowPresencePopup((p) => !p);
+            }}
             className="flex items-center gap-3 rounded-xl px-1.5 py-1 -mx-1.5 hover:bg-white/5 transition-colors cursor-pointer select-none min-w-0"
             aria-label="Show global chat members"
           >
@@ -3101,7 +3118,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
 
           {/* Members Directory Popover */}
           <div
-            className={`absolute top-full left-0 mt-3 z-[9999] w-[270px] bg-[#0a0a0a] border border-white/15 rounded-2xl shadow-2xl overflow-hidden transition-all duration-200 origin-top-left ${
+            className={`absolute top-full left-0 mt-3 z-[60] w-[270px] bg-[#0a0a0a] border border-white/15 rounded-2xl shadow-2xl overflow-hidden transition-all duration-200 origin-top-left ${
               showPresencePopup
                 ? "opacity-100 scale-100 translate-y-0 pointer-events-auto"
                 : "opacity-0 scale-95 -translate-y-1 pointer-events-none"
@@ -3158,20 +3175,45 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {/* Video Call — disabled with Coming soon label */}
-          <button
-            type="button"
-            disabled
-            aria-disabled="true"
-            tabIndex={-1}
-            title="Video call — Coming soon"
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/10 bg-[#0a0a0a] text-neutral-500 cursor-not-allowed select-none opacity-65 pointer-events-none"
-          >
-            <Video className="w-3.5 h-3.5 shrink-0" />
-            <span className="text-[10px] font-semibold uppercase tracking-wider whitespace-nowrap">
-              Coming soon
-            </span>
-          </button>
+          {/* Video Call icon — shows Coming soon dropdown when tapped */}
+          <div ref={videoCallPopupRef} className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setShowPresencePopup(false);
+                setShowVideoCallPopup((v) => !v);
+              }}
+              aria-expanded={showVideoCallPopup}
+              aria-haspopup="true"
+              aria-label="Video Call"
+              title="Video Call"
+              className={`p-2 rounded-lg transition-colors ${
+                showVideoCallPopup
+                  ? "bg-white/15 text-white"
+                  : "text-neutral-300 hover:text-white hover:bg-white/10"
+              }`}
+            >
+              <Video className="w-4 h-4 shrink-0" />
+            </button>
+
+            <div
+              className={`absolute top-full right-0 mt-2.5 z-[60] w-48 bg-[#0a0a0a] border border-white/15 rounded-xl shadow-2xl p-3 transition-all duration-200 origin-top-right ${
+                showVideoCallPopup
+                  ? "opacity-100 scale-100 translate-y-0 pointer-events-auto"
+                  : "opacity-0 scale-95 -translate-y-1 pointer-events-none"
+              }`}
+            >
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-white/10 border border-white/10 flex items-center justify-center shrink-0 text-white">
+                  <Video className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-white leading-tight">Video Call</p>
+                  <p className="text-[11px] text-neutral-400 leading-tight mt-0.5">Coming soon</p>
+                </div>
+              </div>
+            </div>
+          </div>
 
           {isAdmin && (
             <button
@@ -3217,7 +3259,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
       {isAdmin ? (
         <div className="flex flex-1 overflow-hidden">
           {/* Left: Admin panel — desktop only, visible ONLY to 1st signed-up user */}
-          <div className="hidden sm:fixed sm:top-0 sm:left-0 sm:bottom-0 sm:flex sm:w-[260px] sm:flex-col sm:overflow-y-auto admin-panel-bg sm:border-r border-white/10 sm:z-[49998]">
+          <div className="hidden sm:fixed sm:top-0 sm:left-0 sm:bottom-0 sm:flex sm:w-[260px] sm:flex-col sm:overflow-y-auto admin-panel-bg sm:border-r border-white/10 sm:z-10">
             <div className="flex items-center gap-2.5 px-4 py-3.5 border-b border-white/10 shrink-0">
               <div className="flex items-center justify-center w-6 h-6 rounded-md bg-white text-black shrink-0">
                 <Shield className="w-3.5 h-3.5" />
@@ -3254,12 +3296,12 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
             </div>
           </div>
           {/* Chat */}
-          <div className="flex-1 flex flex-col overflow-hidden relative z-10 min-w-0 sm:ml-[260px]">
+          <div className="flex-1 flex flex-col overflow-hidden relative min-w-0 sm:ml-[260px]">
             {chatContent}
           </div>
         </div>
       ) : (
-        <div className="flex-1 flex flex-col overflow-hidden relative z-10">
+        <div className="flex-1 flex flex-col overflow-hidden relative">
           {chatContent}
         </div>
       )}
