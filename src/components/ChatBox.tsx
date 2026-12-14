@@ -3766,22 +3766,18 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
 
               return (
                 <div className="max-h-[320px] overflow-y-auto">
-                  {/* Online section */}
-                  <div>
-                    <div className="px-3.5 py-2 bg-white/[0.03] border-b border-white/5 flex items-center justify-between">
-                      <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-300">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#22c55e]" />
-                        Online
-                      </span>
-                      <span className="text-[10px] text-neutral-500 tabular-nums">
-                        {onlineMembers.length}
-                      </span>
-                    </div>
-                    {onlineMembers.length === 0 ? (
-                      <div className="px-3.5 py-3 text-[11px] text-neutral-500">
-                        No one online right now
+                  {/* Online section — only shown when at least 1 member is online */}
+                  {onlineMembers.length > 0 && (
+                    <div>
+                      <div className="px-3.5 py-2 bg-white/[0.03] border-b border-white/5 flex items-center justify-between">
+                        <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-300">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#22c55e]" />
+                          Online
+                        </span>
+                        <span className="text-[10px] text-neutral-500 tabular-nums">
+                          {onlineMembers.length}
+                        </span>
                       </div>
-                    ) : (
                       <div className="divide-y divide-white/5">
                         {onlineMembers.map((m) => (
                           <button
@@ -3811,25 +3807,21 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                           </button>
                         ))}
                       </div>
-                    )}
-                  </div>
-
-                  {/* Offline section */}
-                  <div className="border-t border-white/10">
-                    <div className="px-3.5 py-2 bg-white/[0.03] border-b border-white/5 flex items-center justify-between">
-                      <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
-                        <span className="w-1.5 h-1.5 rounded-full bg-neutral-600" />
-                        Offline
-                      </span>
-                      <span className="text-[10px] text-neutral-500 tabular-nums">
-                        {offlineMembers.length}
-                      </span>
                     </div>
-                    {offlineMembers.length === 0 ? (
-                      <div className="px-3.5 py-3 text-[11px] text-neutral-500">
-                        Everyone is online
+                  )}
+
+                  {/* Offline section — only shown when at least 1 member is offline */}
+                  {offlineMembers.length > 0 && (
+                    <div className={onlineMembers.length > 0 ? "border-t border-white/10" : ""}>
+                      <div className="px-3.5 py-2 bg-white/[0.03] border-b border-white/5 flex items-center justify-between">
+                        <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+                          <span className="w-1.5 h-1.5 rounded-full bg-neutral-600" />
+                          Offline
+                        </span>
+                        <span className="text-[10px] text-neutral-500 tabular-nums">
+                          {offlineMembers.length}
+                        </span>
                       </div>
-                    ) : (
                       <div className="divide-y divide-white/5">
                         {offlineMembers.map((m) => {
                           const lastActiveTxt = formatLastActive(getLastActiveForProfile(m));
@@ -3862,8 +3854,8 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                           );
                         })}
                       </div>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </div>
               );
             })()}

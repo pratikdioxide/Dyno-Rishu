@@ -94,8 +94,36 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           .maybeSingle();
 
         if (!cancelled && data) {
-          setProfileState(data as UserProfile);
-          setProfileLoading(false);
+          let loadedProfile = data as UserProfile;
+          const explicitlyRemoved = user.user_metadata?.avatar_removed === true;
+          if (!loadedProfile.avatar_url && !explicitlyRemoved) {
+            const metaUrl =
+              typeof user.user_metadata?.avatar_url === "string" &&
+              user.user_metadata.avatar_url.trim()
+                ? user.user_metadata.avatar_url.trim()
+                : "";
+            const assignedAvatar = metaUrl || getRandomAvatarUrl(loadedProfile.username);
+            const { data: updatedProfile } = await supabase
+              .from("profiles")
+              .update({ avatar_url: assignedAvatar })
+              .eq("id", user.id)
+              .select("*")
+              .maybeSingle();
+            if (updatedProfile) {
+              loadedProfile = updatedProfile as UserProfile;
+            } else {
+              loadedProfile = { ...loadedProfile, avatar_url: assignedAvatar };
+            }
+            if (!metaUrl) {
+              supabase.auth
+                .updateUser({ data: { avatar_url: assignedAvatar } })
+                .catch(() => {});
+            }
+          }
+          if (!cancelled) {
+            setProfileState(loadedProfile);
+            setProfileLoading(false);
+          }
           return;
         }
 

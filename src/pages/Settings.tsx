@@ -80,7 +80,7 @@ const Settings = () => {
         if (error) throw error;
 
         supabase.auth
-          .updateUser({ data: { avatar_url: nextUrl } })
+          .updateUser({ data: { avatar_url: nextUrl, avatar_removed: false } })
           .catch(() => {});
 
         setAvatarUrl(nextUrl);
@@ -161,6 +161,9 @@ const Settings = () => {
           .single();
 
         if (updateErr) throw updateErr;
+        supabase.auth
+          .updateUser({ data: { avatar_url: publicUrl, avatar_removed: false } })
+          .catch(() => {});
         setProfile(updated as UserProfile);
         setProfileStatus({ type: "ok", msg: "Profile picture updated." });
       } catch (err: unknown) {
@@ -272,6 +275,9 @@ const Settings = () => {
         .select("*")
         .single();
       if (error) throw error;
+      supabase.auth
+        .updateUser({ data: { avatar_url: null, avatar_removed: true } })
+        .catch(() => {});
       setAvatarUrl("");
       setProfile(updated as UserProfile);
       setProfileStatus({ type: "ok", msg: "Profile picture removed." });
@@ -334,7 +340,12 @@ const Settings = () => {
 
       supabase.auth
         .updateUser({
-          data: { username: cleanUsername, full_name: cleanName, avatar_url: cleanAvatarUrl || null },
+          data: {
+            username: cleanUsername,
+            full_name: cleanName,
+            avatar_url: cleanAvatarUrl || null,
+            avatar_removed: !cleanAvatarUrl,
+          },
         })
         .catch(() => {});
 
