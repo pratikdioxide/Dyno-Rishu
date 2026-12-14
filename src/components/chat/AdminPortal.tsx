@@ -3,7 +3,7 @@ import {
   VolumeX, Volume2 as VolumeOn, ShieldOff, ShieldCheck,
   Trash2, MessageSquareOff, Image, Film, Layers,
   Gamepad2, File as FileIcon, Database, Sparkles,
-  Users, CloudUpload, Search, Loader2,
+  Users, Search,
 } from "lucide-react";
 import { StorageIndicator } from "./MediaComponents";
 import { UserAvatar } from "./UserAvatar";
@@ -19,8 +19,6 @@ export interface AdminPortalProps {
   onUnmuteUser: (target: UserProfile) => void;
   onBanUser: (target: UserProfile) => void;
   onUnbanUser: (target: UserProfile) => void;
-  onBackupAllToDiscord: () => void;
-  backupProgress: { active: boolean; current: number; total: number; status: string };
   onClear: () => void;
   onClearImages: () => void;
   onClearVideos: () => void;
@@ -41,8 +39,6 @@ export const AdminPortal = ({
   onUnmuteUser,
   onBanUser,
   onUnbanUser,
-  onBackupAllToDiscord,
-  backupProgress,
   onClear,
   onClearImages,
   onClearVideos,
@@ -167,39 +163,6 @@ export const AdminPortal = ({
             })}
           </div>
         )}
-      </div>
-
-      {/* ── Discord Backup ── */}
-      <div className="px-3 py-3 space-y-2">
-        <div className="flex items-center gap-1.5">
-          <CloudUpload className="w-3 h-3 text-neutral-400" />
-          <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider">
-            Discord Backup
-          </span>
-        </div>
-        <button
-          onClick={onBackupAllToDiscord}
-          disabled={backupProgress.active}
-          className="w-full flex items-center justify-center gap-2 py-2 rounded-xl text-[11px] font-semibold bg-white text-black hover:bg-neutral-200 disabled:opacity-50 transition-colors"
-        >
-          {backupProgress.active ? (
-            <>
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              Backing up ({backupProgress.current}/{backupProgress.total})
-            </>
-          ) : (
-            <>
-              <CloudUpload className="w-3.5 h-3.5" />
-              Backup All to Discord
-            </>
-          )}
-        </button>
-        {backupProgress.status && (
-          <p className="text-[10px] text-neutral-400 leading-snug">{backupProgress.status}</p>
-        )}
-        <p className="text-[10px] text-neutral-500 leading-snug">
-          New messages, images, videos, audio, and files also back up automatically when webhooks are set.
-        </p>
       </div>
 
       {/* ── Clear Chat ── */}

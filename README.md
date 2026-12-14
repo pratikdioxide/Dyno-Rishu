@@ -89,9 +89,8 @@ Dyno includes a built-in **Vercel Serverless Discord Backup API** (`/api/discord
 
    > **Security Note:** Never prefix your Discord webhook URLs with `VITE_`. Keeping them as server-only variables (`DISCORD_WEBHOOK_URL`, etc.) ensures they are never exposed in the browser bundle. Every request to `/api/discord-backup` also verifies the caller's Supabase JWT before forwarding anything to Discord.
 
-5. **Verify Live & Full Archive Backups**
-   - **Automatic real-time backup:** Send any text message, photo, video, voice note, or file in Dyno. Within a second, it will appear in your Discord backup channel with the native media attachment.
-   - **Full chat archive backup (Admin only):** Open the **Admin Panel** (available to the 1st registered user) and click **Backup All to Discord**, or type `/backup` in chat. Dyno will export every message and media attachment in chronological order with automatic Discord rate-limit handling.
+5. **Automatic Silent Real-Time Backup**
+   - Discord backup runs **100% automatically in the background** with no button or indicator in the Admin Panel. Every text message, image, GIF, sticker, video, voice note/MP3, file, and AI response sent in Dyno is immediately backed up to your configured Discord channels as native attachments.
 
 ---
 

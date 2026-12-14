@@ -1,0 +1,712 @@
+import { useState, useRef, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+import type { UserProfile } from "@/components/chat/types";
+import { UserAvatar } from "@/components/chat/UserAvatar";
+import LoginPage from "@/components/LoginPage";
+import BannedPage from "@/components/BannedPage";
+import {
+  ArrowLeft,
+  Camera,
+  Check,
+  Loader2,
+  Trash2,
+  LogOut,
+  Eye,
+  EyeOff,
+} from "lucide-react";
+
+const USERNAME_REGEX = /^[a-zA-Z0-9_]{3,24}$/;
+const MAX_AVATAR_BYTES = 5 * 1024 * 1024; // 5 MB
+
+type SettingsSection = "profile" | "email" | "security";
+
+const NAV_ITEMS: { id: SettingsSection; label: string }[] = [
+  { id: "profile", label: "Public Profile" },
+  { id: "email", label: "Email Address" },
+  { id: "security", label: "Password & Security" },
+];
+
+const Settings = () => {
+  const navigate = useNavigate();
+  const { user, profile, setProfile, loading, isBanned, banInfo, handleLogout } = useAuth();
+
+  const [activeSection, setActiveSection] = useState<SettingsSection>("profile");
+  const [fullName, setFullName] = useState(profile?.full_name || "");
+  const [username, setUsername] = useState(profile?.username || "");
+  const [avatarUrl, setAvatarUrl] = useState(profile?.avatar_url || "");
+  const [email, setEmail] = useState(profile?.email || "");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPasswords, setShowPasswords] = useState(false);
+
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [savingEmail, setSavingEmail] = useState(false);
+  const [savingPassword, setSavingPassword] = useState(false);
+
+  const [profileStatus, setProfileStatus] = useState<{ type: "ok" | "err"; msg: string } | null>(null);
+  const [emailStatus, setEmailStatus] = useState<{ type: "ok" | "err"; msg: string } | null>(null);
+  const [passwordStatus, setPasswordStatus] = useState<{ type: "ok" | "err"; msg: string } | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Sync form fields when profile finishes loading
+  useEffect(() => {
+    if (!profile) return;
+    setFullName(profile.full_name || "");
+    setUsername(profile.username || "");
+    setAvatarUrl(profile.avatar_url || "");
+    setEmail(profile.email || "");
+  }, [profile]);
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-black">
+        <div className="w-6 h-6 border-2 border-white border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (!user || !profile) {
+    return <LoginPage onLogin={() => {}} />;
+  }
+
+  if (isBanned) {
+    return (
+      <BannedPage
+        userDisplayName={`${profile.full_name} (@${profile.username})`}
+        reason={banInfo.reason}
+        bannedBy={banInfo.banned_by}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
+  const jumpToSection = (section: SettingsSection) => {
+    setActiveSection(section);
+    const el = document.getElementById(`settings-${section}`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
+
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    if (!file) return;
+
+    if (!file.type.startsWith("image/")) {
+      setProfileStatus({ type: "err", msg: "Please select a valid image file (PNG, JPG, WebP, GIF)." });
+      return;
+    }
+    if (file.size > MAX_AVATAR_BYTES) {
+      setProfileStatus({ type: "err", msg: "Profile image must be 5 MB or smaller." });
+      return;
+    }
+
+    setUploadingAvatar(true);
+    setProfileStatus(null);
+
+    try {
+      const ext = (file.name.split(".").pop() || "png").toLowerCase().replace(/[^a-z0-9]/g, "") || "png";
+      const filePath = `${profile.id}/${Date.now()}.${ext}`;
+
+      let publicUrl = "";
+      const { error: avatarBucketErr } = await supabase.storage
+        .from("avatars")
+        .upload(filePath, file, { upsert: true, contentType: file.type });
+
+      if (!avatarBucketErr) {
+        const { data } = supabase.storage.from("avatars").getPublicUrl(filePath);
+        publicUrl = data.publicUrl;
+      } else {
+        const fallbackPath = `avatars/${filePath}`;
+        const { error: fallbackErr } = await supabase.storage
+          .from("chat-images")
+          .upload(fallbackPath, file, { upsert: true, contentType: file.type });
+        if (fallbackErr) throw fallbackErr;
+        const { data } = supabase.storage.from("chat-images").getPublicUrl(fallbackPath);
+        publicUrl = data.publicUrl;
+      }
+
+      setAvatarUrl(publicUrl);
+
+      const { data: updated, error: updateErr } = await supabase
+        .from("profiles")
+        .update({ avatar_url: publicUrl })
+        .eq("id", profile.id)
+        .select("*")
+        .single();
+
+      if (updateErr) throw updateErr;
+      setProfile(updated as UserProfile);
+      setProfileStatus({ type: "ok", msg: "Profile picture updated." });
+    } catch (err: unknown) {
+      setProfileStatus({
+        type: "err",
+        msg: err instanceof Error ? err.message : "Failed to upload avatar.",
+      });
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    setUploadingAvatar(true);
+    setProfileStatus(null);
+    try {
+      const { data: updated, error } = await supabase
+        .from("profiles")
+        .update({ avatar_url: null })
+        .eq("id", profile.id)
+        .select("*")
+        .single();
+      if (error) throw error;
+      setAvatarUrl("");
+      setProfile(updated as UserProfile);
+      setProfileStatus({ type: "ok", msg: "Profile picture removed." });
+    } catch (err: unknown) {
+      setProfileStatus({
+        type: "err",
+        msg: err instanceof Error ? err.message : "Failed to remove avatar.",
+      });
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = fullName.trim();
+    const cleanUsername = username.trim().replace(/^@+/, "").toLowerCase();
+    const cleanAvatarUrl = avatarUrl.trim();
+
+    if (cleanName.length < 2) {
+      setProfileStatus({ type: "err", msg: "Display name must be at least 2 characters." });
+      return;
+    }
+    if (!USERNAME_REGEX.test(cleanUsername)) {
+      setProfileStatus({
+        type: "err",
+        msg: "Username must be 3–24 characters (letters, numbers, underscores).",
+      });
+      return;
+    }
+    if (cleanAvatarUrl && !/^https?:\/\//i.test(cleanAvatarUrl)) {
+      setProfileStatus({ type: "err", msg: "Avatar URL must start with https:// or http://." });
+      return;
+    }
+
+    setSavingProfile(true);
+    setProfileStatus(null);
+
+    try {
+      const { data: updated, error } = await supabase
+        .from("profiles")
+        .update({
+          full_name: cleanName,
+          username: cleanUsername,
+          avatar_url: cleanAvatarUrl || null,
+        })
+        .eq("id", profile.id)
+        .select("*")
+        .single();
+
+      if (error) {
+        if (error.code === "23505") {
+          setProfileStatus({ type: "err", msg: "That username is already taken." });
+        } else {
+          setProfileStatus({ type: "err", msg: error.message });
+        }
+        setSavingProfile(false);
+        return;
+      }
+
+      supabase.auth
+        .updateUser({
+          data: { username: cleanUsername, full_name: cleanName, avatar_url: cleanAvatarUrl || null },
+        })
+        .catch(() => {});
+
+      setProfile(updated as UserProfile);
+      setProfileStatus({ type: "ok", msg: "Profile details saved." });
+    } catch (err: unknown) {
+      setProfileStatus({
+        type: "err",
+        msg: err instanceof Error ? err.message : "Failed to save profile.",
+      });
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleSaveEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes("@")) {
+      setEmailStatus({ type: "err", msg: "Enter a valid email address." });
+      return;
+    }
+    if (cleanEmail === profile.email.toLowerCase()) {
+      setEmailStatus({ type: "err", msg: "That is already your current email." });
+      return;
+    }
+
+    setSavingEmail(true);
+    setEmailStatus(null);
+
+    try {
+      const { data, error } = await supabase.auth.updateUser({ email: cleanEmail });
+      if (error) throw error;
+
+      if (data.user?.email?.toLowerCase() === cleanEmail) {
+        const { data: updated } = await supabase
+          .from("profiles")
+          .update({ email: cleanEmail })
+          .eq("id", profile.id)
+          .select("*")
+          .single();
+        if (updated) setProfile(updated as UserProfile);
+        setEmailStatus({ type: "ok", msg: "Email address updated." });
+      } else {
+        setEmailStatus({
+          type: "ok",
+          msg: "Confirmation link sent to your new email. Confirm it to complete the change.",
+        });
+      }
+    } catch (err: unknown) {
+      setEmailStatus({
+        type: "err",
+        msg: err instanceof Error ? err.message : "Failed to update email.",
+      });
+    } finally {
+      setSavingEmail(false);
+    }
+  };
+
+  const handleSavePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newPassword.length < 6) {
+      setPasswordStatus({ type: "err", msg: "Password must be at least 6 characters." });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordStatus({ type: "err", msg: "Passwords do not match." });
+      return;
+    }
+
+    setSavingPassword(true);
+    setPasswordStatus(null);
+
+    try {
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) throw error;
+      setNewPassword("");
+      setConfirmPassword("");
+      setPasswordStatus({ type: "ok", msg: "Password updated successfully." });
+    } catch (err: unknown) {
+      setPasswordStatus({
+        type: "err",
+        msg: err instanceof Error ? err.message : "Failed to update password.",
+      });
+    } finally {
+      setSavingPassword(false);
+    }
+  };
+
+  const onSignOutClick = async () => {
+    await handleLogout();
+    navigate("/", { replace: true });
+  };
+
+  return (
+    <div className="min-h-screen bg-black text-white flex flex-col">
+      {/* Sticky Top Header */}
+      <header className="sticky top-0 z-30 h-14 border-b border-white/10 bg-black/95 backdrop-blur-sm">
+        <div className="max-w-5xl mx-auto h-full px-4 sm:px-8 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => navigate("/")}
+              className="inline-flex items-center gap-2 px-2.5 py-1.5 -ml-2.5 rounded-lg text-sm font-medium text-neutral-300 hover:text-white hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back to Chat</span>
+            </button>
+            <span className="text-neutral-700 select-none" aria-hidden="true">/</span>
+            <span className="text-sm font-semibold text-white truncate">Settings</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={onSignOutClick}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/15 text-xs font-medium text-neutral-300 hover:text-red-400 hover:border-red-500/40 hover:bg-red-500/10 transition-colors whitespace-nowrap shrink-0"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Sign Out</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-8 py-8 sm:py-12">
+        {/* Page Heading */}
+        <div className="pb-8 border-b border-white/10">
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white">
+            Account Settings
+          </h1>
+          <p className="text-sm text-neutral-400 mt-1.5">
+            Manage your public profile, sign-in email, and password for Dyno.
+          </p>
+        </div>
+
+        {/* Mobile Section Nav */}
+        <nav
+          aria-label="Settings sections"
+          className="flex md:hidden items-center gap-1 py-4 border-b border-white/10 overflow-x-auto"
+        >
+          {NAV_ITEMS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => jumpToSection(item.id)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                activeSection === item.id
+                  ? "bg-white text-black"
+                  : "text-neutral-400 hover:text-white hover:bg-white/10"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </nav>
+
+        {/* Two-Column Desktop Layout */}
+        <div className="flex flex-col md:flex-row gap-10 lg:gap-14 pt-8">
+          {/* Left Sticky Sidebar (Desktop) */}
+          <aside className="hidden md:flex md:w-56 shrink-0 flex-col gap-6">
+            <div className="sticky top-24 space-y-6">
+              {/* Compact User Identity */}
+              <div className="flex items-center gap-3 pb-5 border-b border-white/10">
+                <UserAvatar name={fullName || username} avatarUrl={avatarUrl} size="md" />
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-white truncate">{profile.full_name}</p>
+                  <p className="text-xs text-neutral-400 truncate mt-0.5">
+                    @{profile.username}
+                    <span className="mx-1.5 text-neutral-600" aria-hidden="true">·</span>
+                    <span>{profile.is_admin ? "Admin" : "Member"}</span>
+                  </p>
+                </div>
+              </div>
+
+              {/* Navigation Links */}
+              <nav aria-label="Settings navigation" className="flex flex-col gap-1">
+                {NAV_ITEMS.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => jumpToSection(item.id)}
+                    className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
+                      activeSection === item.id
+                        ? "bg-white/10 text-white"
+                        : "text-neutral-400 hover:text-white hover:bg-white/5"
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </nav>
+
+              <div className="pt-4 border-t border-white/10 text-xs text-neutral-500 space-y-1">
+                <p>Role: {profile.is_admin ? "Founder (Admin)" : "Member"}</p>
+              </div>
+            </div>
+          </aside>
+
+          {/* Right Form Sections */}
+          <div className="flex-1 min-w-0 max-w-2xl space-y-12">
+            {/* Section 1: Public Profile */}
+            <section id="settings-profile" className="scroll-mt-20 space-y-6">
+              <div>
+                <h2 className="text-lg font-semibold text-white">Public Profile</h2>
+                <p className="text-sm text-neutral-400 mt-1">
+                  This information is visible to other members in Dyno Global Chat.
+                </p>
+              </div>
+
+              {/* Avatar Row */}
+              <div className="flex flex-col sm:flex-row sm:items-center gap-5 pb-6 border-b border-white/10">
+                <div className="relative shrink-0 w-fit">
+                  <UserAvatar name={fullName || username} avatarUrl={avatarUrl} size="xl" />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={uploadingAvatar}
+                    className="absolute -bottom-1 -right-1 w-8 h-8 rounded-full bg-white text-black flex items-center justify-center border-2 border-black hover:bg-neutral-200 transition-colors disabled:opacity-50"
+                    title="Upload profile picture"
+                    aria-label="Upload profile picture"
+                  >
+                    {uploadingAvatar ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Camera className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={handleAvatarUpload}
+                  />
+                </div>
+
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-semibold text-white truncate">{profile.full_name}</p>
+                  <p className="text-xs text-neutral-400 mt-0.5">
+                    @{profile.username}
+                    <span className="mx-1.5 text-neutral-600" aria-hidden="true">·</span>
+                    <span>{profile.is_admin ? "Founder (Admin)" : "Member"}</span>
+                  </p>
+                  <div className="flex items-center gap-2.5 mt-3.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={uploadingAvatar}
+                      className="px-3.5 py-2 rounded-lg bg-white/10 border border-white/15 text-xs font-medium text-white hover:bg-white/15 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+                    >
+                      {uploadingAvatar ? "Uploading..." : "Upload photo"}
+                    </button>
+                    {avatarUrl && (
+                      <button
+                        type="button"
+                        onClick={handleRemoveAvatar}
+                        disabled={uploadingAvatar}
+                        className="px-3.5 py-2 rounded-lg border border-white/10 text-xs font-medium text-neutral-400 hover:text-white hover:border-white/25 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Remove</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Profile Details Form */}
+              <form onSubmit={handleSaveProfile} className="space-y-5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label htmlFor="settings-full-name" className="block text-xs font-medium text-neutral-300 mb-1.5">
+                      Display Name
+                    </label>
+                    <input
+                      id="settings-full-name"
+                      type="text"
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      maxLength={40}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/15 text-sm text-white placeholder:text-neutral-600 focus:border-white outline-none transition-colors"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="settings-username" className="block text-xs font-medium text-neutral-300 mb-1.5">
+                      Username
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-neutral-500 text-sm">
+                        @
+                      </span>
+                      <input
+                        id="settings-username"
+                        type="text"
+                        value={username}
+                        onChange={(e) => setUsername(e.target.value.replace(/[^a-zA-Z0-9_]/g, ""))}
+                        maxLength={24}
+                        className="w-full pl-8 pr-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/15 text-sm text-white placeholder:text-neutral-600 focus:border-white outline-none transition-colors"
+                        required
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="settings-avatar-url" className="block text-xs font-medium text-neutral-300 mb-1.5">
+                    Profile Picture URL (optional)
+                  </label>
+                  <input
+                    id="settings-avatar-url"
+                    type="url"
+                    value={avatarUrl}
+                    onChange={(e) => setAvatarUrl(e.target.value)}
+                    placeholder="https://..."
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/15 text-sm text-white placeholder:text-neutral-600 focus:border-white outline-none transition-colors"
+                  />
+                </div>
+
+                {profileStatus && (
+                  <p
+                    className={`text-xs ${
+                      profileStatus.type === "ok" ? "text-white" : "text-red-400"
+                    }`}
+                  >
+                    {profileStatus.msg}
+                  </p>
+                )}
+
+                <div>
+                  <button
+                    type="submit"
+                    disabled={savingProfile}
+                    className="px-4 py-2 rounded-xl bg-white text-black text-xs font-semibold hover:bg-neutral-200 disabled:opacity-40 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    {savingProfile ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Check className="w-3.5 h-3.5" />
+                    )}
+                    <span>Save Profile</span>
+                  </button>
+                </div>
+              </form>
+            </section>
+
+            {/* Section 2: Email Address */}
+            <section id="settings-email" className="scroll-mt-20 pt-10 border-t border-white/10 space-y-5">
+              <div>
+                <h2 className="text-lg font-semibold text-white">Email Address</h2>
+                <p className="text-sm text-neutral-400 mt-1">
+                  Used to sign in to your account and receive account notifications.
+                </p>
+              </div>
+
+              <form onSubmit={handleSaveEmail} className="space-y-4">
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="flex-1 px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/15 text-sm text-white placeholder:text-neutral-600 focus:border-white outline-none transition-colors"
+                    required
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingEmail}
+                    className="px-4 py-2.5 rounded-xl bg-white/10 border border-white/20 text-white text-xs font-semibold hover:bg-white hover:text-black disabled:opacity-40 transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+                  >
+                    {savingEmail && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>Update Email</span>
+                  </button>
+                </div>
+
+                {emailStatus && (
+                  <p className={`text-xs ${emailStatus.type === "ok" ? "text-white" : "text-red-400"}`}>
+                    {emailStatus.msg}
+                  </p>
+                )}
+              </form>
+            </section>
+
+            {/* Section 3: Password & Security */}
+            <section id="settings-security" className="scroll-mt-20 pt-10 border-t border-white/10 space-y-5">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h2 className="text-lg font-semibold text-white">Password & Security</h2>
+                  <p className="text-sm text-neutral-400 mt-1">
+                    Update your password anytime. Use at least 6 characters.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowPasswords((v) => !v)}
+                  className="text-xs text-neutral-400 hover:text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 py-1"
+                >
+                  {showPasswords ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  <span>{showPasswords ? "Hide" : "Show"}</span>
+                </button>
+              </div>
+
+              <form onSubmit={handleSavePassword} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label htmlFor="settings-new-password" className="block text-xs font-medium text-neutral-300 mb-1.5">
+                      New Password
+                    </label>
+                    <input
+                      id="settings-new-password"
+                      type={showPasswords ? "text" : "password"}
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="Min 6 characters"
+                      autoComplete="new-password"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/15 text-sm text-white placeholder:text-neutral-600 focus:border-white outline-none transition-colors"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="settings-confirm-password" className="block text-xs font-medium text-neutral-300 mb-1.5">
+                      Confirm New Password
+                    </label>
+                    <input
+                      id="settings-confirm-password"
+                      type={showPasswords ? "text" : "password"}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Re-enter new password"
+                      autoComplete="new-password"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/15 text-sm text-white placeholder:text-neutral-600 focus:border-white outline-none transition-colors"
+                    />
+                  </div>
+                </div>
+
+                {passwordStatus && (
+                  <p
+                    className={`text-xs ${
+                      passwordStatus.type === "ok" ? "text-white" : "text-red-400"
+                    }`}
+                  >
+                    {passwordStatus.msg}
+                  </p>
+                )}
+
+                <div>
+                  <button
+                    type="submit"
+                    disabled={savingPassword || !newPassword}
+                    className="px-4 py-2 rounded-xl bg-white/10 border border-white/20 text-white text-xs font-semibold hover:bg-white hover:text-black disabled:opacity-40 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    {savingPassword && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>Update Password</span>
+                  </button>
+                </div>
+              </form>
+            </section>
+
+            {/* Session / Sign Out Row */}
+            <section className="pt-10 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6">
+              <div>
+                <h2 className="text-sm font-semibold text-white">Session</h2>
+                <p className="text-xs text-neutral-400 mt-0.5">
+                  Signed in as {profile.email} · {profile.is_admin ? "Founder (Admin)" : "Member"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onSignOutClick}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl border border-red-500/35 text-red-400 hover:bg-red-500/15 text-xs font-medium transition-colors whitespace-nowrap shrink-0 w-fit"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Sign Out</span>
+              </button>
+            </section>
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+};
+
+export default Settings;

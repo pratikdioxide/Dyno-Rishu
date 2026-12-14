@@ -28,7 +28,6 @@ export const ADMIN_SLASH_COMMANDS = [
   { command: "/kick @", description: "Kick a member from chat (e.g. /kick @username)" },
   { command: "/ban @", description: "Ban a member from chat (e.g. /ban @username)" },
   { command: "/unban @", description: "Unban a member (e.g. /unban @username)" },
-  { command: "/backup", description: "Backup all messages & media to Discord" },
 ];
 
 export const AI_COMMANDS = [

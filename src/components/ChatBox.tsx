@@ -1,4 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from "react";
+import { useNavigate } from "react-router-dom";
 import { TelegramIcon } from "@/components/icons/TelegramIcon";
 import { Chess } from "chess.js";
 import { supabase } from "@/integrations/supabase/client";
@@ -53,12 +54,8 @@ import { MediaGroup } from "./chat/MediaGroup";
 import { UnreadDivider } from "./chat/UnreadDivider";
 import { SpoilerImage } from "./chat/SpoilerImage";
 import { UserAvatar } from "./chat/UserAvatar";
-import { ProfileSettingsModal } from "@/components/ProfileSettingsModal";
 import { downloadFile, copyImageToClipboard } from "@/lib/mediaActions";
-import {
-  backupSingleMessageToDiscord,
-  backupToDiscord as runFullDiscordBackup,
-} from "@/lib/discordBackup";
+import { backupSingleMessageToDiscord } from "@/lib/discordBackup";
 type Json = DB["public"]["Tables"]["game_sessions"]["Row"]["state"];
 
 
@@ -77,7 +74,8 @@ const PinReplyThumb = ({ url }: { url: string }) => {
 };
 
 // ─── Main ChatBox ─────────────────────────────────────────────────────────────
-const ChatBox = ({ profile, onProfileUpdated, onLogout, onBanned }: ChatBoxProps) => {
+const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
+  const navigate = useNavigate();
   const userId = profile.id;
   const userDisplayName = profile.username;
   const userFullName = profile.full_name || profile.username;
@@ -92,13 +90,6 @@ const ChatBox = ({ profile, onProfileUpdated, onLogout, onBanned }: ChatBoxProps
   const [typingUsers, setTypingUsers] = useState<Array<{ id: string; name: string }>>([]);
   const [mutedUsersSet, setMutedUsersSet] = useState<Set<string>>(new Set());
   const [bannedUsersSet, setBannedUsersSet] = useState<Set<string>>(new Set());
-  const [showProfileSettings, setShowProfileSettings] = useState(false);
-  const [backupProgress, setBackupProgress] = useState({
-    active: false,
-    current: 0,
-    total: 0,
-    status: "",
-  });
 
   useEffect(() => {
     setProfilesMap((prev) => ({ ...prev, [profile.id]: profile }));
@@ -1160,54 +1151,6 @@ const ChatBox = ({ profile, onProfileUpdated, onLogout, onBanned }: ChatBoxProps
     }
   };
 
-  const handleBackupAllToDiscord = async () => {
-    if (!isAdmin || backupProgress.active) return;
-    setBackupProgress({ active: true, current: 0, total: messages.length, status: "Loading full chat history…" });
-    try {
-      const { data: allMsgs } = await supabase
-        .from("messages")
-        .select("*")
-        .order("created_at", { ascending: true });
-      const decrypted = allMsgs
-        ? await decryptMessages(allMsgs as unknown as Message[])
-        : messages;
-
-      const total = decrypted.length;
-      setBackupProgress({ active: true, current: 0, total, status: "Uploading to Discord…" });
-
-      const ok = await runFullDiscordBackup({
-        trigger: "Admin Panel Archive",
-        clearedBy: `${userFullName} (@${userDisplayName})`,
-        messages: decrypted,
-        reactions,
-        profiles: profilesMap,
-        onProgress: (pct, label) => {
-          setBackupProgress({
-            active: true,
-            current: Math.round((pct / 100) * total),
-            total,
-            status: label,
-          });
-        },
-      });
-
-      if (ok) {
-        toast({ title: "Discord backup complete", description: `Archived ${total} messages & media items.` });
-        setBackupProgress({ active: false, current: total, total, status: `Backed up ${total} items.` });
-      } else {
-        toast({
-          title: "Discord backup incomplete",
-          description: "Check DISCORD_WEBHOOK_URL in your Vercel environment variables (see README).",
-          variant: "destructive",
-        });
-        setBackupProgress({ active: false, current: 0, total, status: "Configure DISCORD_WEBHOOK_URL in env." });
-      }
-    } catch {
-      toast({ title: "Discord backup failed", variant: "destructive" });
-      setBackupProgress({ active: false, current: 0, total: 0, status: "Backup failed." });
-    }
-  };
-
   const deleteStorageFile = async (imageUrl: string) => {
     // Extract storage path from public URL for both buckets
     try {
@@ -1698,6 +1641,14 @@ const ChatBox = ({ profile, onProfileUpdated, onLogout, onBanned }: ChatBoxProps
       } as MessageInsert);
       if (aiInsertError) {
         toast({ title: "AI reply couldn't be saved", description: aiInsertError.message, variant: "destructive" });
+      } else {
+        void backupSingleMessageToDiscord({
+          sender: "Dyno AI",
+          content: aiContent,
+          image_url: null,
+          file_type: "ai",
+          timestamp: new Date().toISOString(),
+        });
       }
     } catch {
       toast({ title: "AI didn't respond", description: "Network error — please try again.", variant: "destructive" });
@@ -1758,6 +1709,14 @@ const ChatBox = ({ profile, onProfileUpdated, onLogout, onBanned }: ChatBoxProps
       } as MessageInsert);
       if (aiInsertError) {
         toast({ title: "AI image couldn't be saved", description: aiInsertError.message, variant: "destructive" });
+      } else {
+        void backupSingleMessageToDiscord({
+          sender: "Dyno AI",
+          content: prompt,
+          image_url: imageUrl,
+          file_type: "ai-image",
+          timestamp: new Date().toISOString(),
+        });
       }
     } catch {
       toast({ title: "AI image failed", description: "Network error — please try again.", variant: "destructive" });
@@ -1769,11 +1728,6 @@ const ChatBox = ({ profile, onProfileUpdated, onLogout, onBanned }: ChatBoxProps
   const sendMessage = async () => {
     const trimmed = text.trim();
     if (isAdmin) {
-      if (trimmed === "/backup") {
-        setText(""); setShowSlashMenu(false); broadcastTyping(false);
-        await handleBackupAllToDiscord();
-        return;
-      }
       const adminCmdMatch = trimmed.match(/^\/(mute|unmute|kick|ban|unban)\s+@?(\S+)/i);
       if (adminCmdMatch) {
         const [, action, targetHandle] = adminCmdMatch;
@@ -1874,16 +1828,14 @@ const ChatBox = ({ profile, onProfileUpdated, onLogout, onBanned }: ChatBoxProps
           };
           if (isViewOnce1) insertPayload1.is_view_once = true;
           const { data: sIns } = await supabase.from("messages").insert(insertPayload1 as MessageInsert).select().single();
-          if (!isViewOnce1) {
-            backupToDiscord({
-              content: caption,
-              image_url: imageUrl,
-              file_type: ft,
-              reply_to_content: replyTo?.content || null,
-              reply_to_sender: replyTo ? getProfileName(replyTo.sender_id) : null,
-              timestamp: (sIns as any)?.created_at || new Date().toISOString(),
-            });
-          } // view-once: not backed up
+          backupToDiscord({
+            content: caption,
+            image_url: imageUrl,
+            file_type: ft,
+            reply_to_content: replyTo?.content || null,
+            reply_to_sender: replyTo ? getProfileName(replyTo.sender_id) : null,
+            timestamp: (sIns as any)?.created_at || new Date().toISOString(),
+          });
           setReplyTo(null); setText("");
         } catch {
           toast({ title: "Failed to send photo", variant: "destructive" });
@@ -1913,16 +1865,14 @@ const ChatBox = ({ profile, onProfileUpdated, onLogout, onBanned }: ChatBoxProps
           };
           if (isViewOnceG) insertPayloadG.is_view_once = true;
           const { data: gIns } = await supabase.from("messages").insert(insertPayloadG as MessageInsert).select().single();
-          if (!isViewOnceG) {
-            backupToDiscord({
-              content: null,
-              image_url: imageUrl,
-              file_type: ft,
-              reply_to_content: i === 0 ? (replyTo?.content || null) : null,
-              reply_to_sender: i === 0 && replyTo ? getProfileName(replyTo.sender_id) : null,
-              timestamp: (gIns as any)?.created_at || new Date().toISOString(),
-            });
-          } // view-once: not backed up
+          backupToDiscord({
+            content: null,
+            image_url: imageUrl,
+            file_type: ft,
+            reply_to_content: i === 0 ? (replyTo?.content || null) : null,
+            reply_to_sender: i === 0 && replyTo ? getProfileName(replyTo.sender_id) : null,
+            timestamp: (gIns as any)?.created_at || new Date().toISOString(),
+          });
         }
         setReplyTo(null);
         toast({ title: `${imageFiles.length} photos sent` });
@@ -1984,16 +1934,14 @@ const ChatBox = ({ profile, onProfileUpdated, onLogout, onBanned }: ChatBoxProps
       if (insertedMsg) {
         const decryptedInserted = { ...(insertedMsg as unknown as Message), content: messageContent };
         setMessages((prev) => prev.map((m) => m.id === optimisticId ? decryptedInserted : m));
-        if (!isViewOnceMain) {
-          backupToDiscord({
-            content: messageContent,
-            image_url: imageUrl,
-            file_type: fileType,
-            reply_to_content: replyTo?.content || null,
-            reply_to_sender: replyTo ? getProfileName(replyTo.sender_id) : null,
-            timestamp: (insertedMsg as any).created_at || new Date().toISOString(),
-          });
-        } // view-once: not backed up
+        backupToDiscord({
+          content: messageContent,
+          image_url: imageUrl,
+          file_type: fileType,
+          reply_to_content: replyTo?.content || null,
+          reply_to_sender: replyTo ? getProfileName(replyTo.sender_id) : null,
+          timestamp: (insertedMsg as any).created_at || new Date().toISOString(),
+        });
         const isReplyToAi = replyTo?.file_type === "ai";
         if (messageContent && AI_IMAGE_REGEX.test(messageContent)) {
           triggerAiImage(messageContent, (insertedMsg as Message).id);
@@ -3090,16 +3038,6 @@ const ChatBox = ({ profile, onProfileUpdated, onLogout, onBanned }: ChatBoxProps
         </>
       )}
 
-      {/* Profile & Account Settings Modal */}
-      {showProfileSettings && (
-        <ProfileSettingsModal
-          profile={profile}
-          onClose={() => setShowProfileSettings(false)}
-          onProfileUpdated={onProfileUpdated}
-          onLogout={onLogout}
-        />
-      )}
-
       {/* Mobile Admin Portal — 1st signed-up user only */}
       {isAdmin && (
         <MobileAdminModal
@@ -3115,8 +3053,6 @@ const ChatBox = ({ profile, onProfileUpdated, onLogout, onBanned }: ChatBoxProps
           onUnmuteUser={handleUnmuteUser}
           onBanUser={(t) => handleBanUser(t)}
           onUnbanUser={handleUnbanUser}
-          onBackupAllToDiscord={handleBackupAllToDiscord}
-          backupProgress={backupProgress}
           onClear={handleClear}
           onClearImages={handleClearImages}
           onClearVideos={handleClearVideos}
@@ -3254,7 +3190,7 @@ const ChatBox = ({ profile, onProfileUpdated, onLogout, onBanned }: ChatBoxProps
           {/* Profile Settings button */}
           <button
             type="button"
-            onClick={() => setShowProfileSettings(true)}
+            onClick={() => navigate("/settings")}
             className="flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-white/10 transition-colors border border-transparent hover:border-white/15"
             title="Profile & Account Settings"
           >
@@ -3306,8 +3242,6 @@ const ChatBox = ({ profile, onProfileUpdated, onLogout, onBanned }: ChatBoxProps
                 onUnmuteUser={handleUnmuteUser}
                 onBanUser={(t) => handleBanUser(t)}
                 onUnbanUser={handleUnbanUser}
-                onBackupAllToDiscord={handleBackupAllToDiscord}
-                backupProgress={backupProgress}
                 onClear={handleClear}
                 onClearImages={handleClearImages}
                 onClearVideos={handleClearVideos}
