@@ -113,6 +113,8 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   };
   const [readReceipts, setReadReceipts] = useState<Record<string, ReadReceiptRow>>({});
   const [seenByModalMsg, setSeenByModalMsg] = useState<Message | null>(null);
+  const [lastActiveMap, setLastActiveMap] = useState<Record<string, string>>({});
+  const [profileCardUser, setProfileCardUser] = useState<UserProfile | null>(null);
   const lastReportedSeenMsgIdRef = useRef<string | null>(null);
   const messagesChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const moderationChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
@@ -496,7 +498,29 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
         }
       });
 
-      setOnlineUserIds(online);
+      setOnlineUserIds((prevOnline) => {
+        // Record exact departure time for any user who just went offline
+        const nowIso = new Date().toISOString();
+        const wentOffline: string[] = [];
+        prevOnline.forEach((prevUid) => {
+          if (!online.has(prevUid)) {
+            const p = profilesMapRef.current[prevUid];
+            if (p && !p.is_admin && p.username) {
+              wentOffline.push(p.username.toLowerCase());
+            }
+          }
+        });
+        if (wentOffline.length > 0) {
+          setLastActiveMap((prevMap) => {
+            const nextMap = { ...prevMap };
+            wentOffline.forEach((u) => {
+              nextMap[u] = nowIso;
+            });
+            return nextMap;
+          });
+        }
+        return online;
+      });
       setTypingUsers(typing);
       if (typing.length > 0) {
         if (typingStalenessRef.current) clearTimeout(typingStalenessRef.current);
@@ -636,9 +660,50 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
       } catch {
         // Ignore if chat_read_receipts migration hasn't been applied yet
       }
+
+      // Fetch last active timestamps from user_presence
+      try {
+        const { data: presenceRows } = await supabase
+          .from("user_presence")
+          .select("user_name, last_seen_at");
+        if (presenceRows && Array.isArray(presenceRows)) {
+          const nextMap: Record<string, string> = {};
+          for (const r of presenceRows as Array<{ user_name?: string; last_seen_at?: string }>) {
+            if (r.user_name && r.last_seen_at) {
+              nextMap[r.user_name.toLowerCase()] = r.last_seen_at;
+            }
+          }
+          setLastActiveMap((prev) => ({ ...prev, ...nextMap }));
+        }
+      } catch {
+        // Ignore if user_presence isn't readable
+      }
     };
     fetchData();
   }, [userId, userDisplayName]);
+
+  // Realtime last_seen_at updates from user_presence
+  useEffect(() => {
+    const channel = supabase
+      .channel("dyno-user-presence-rt")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "user_presence" },
+        (payload) => {
+          const row = payload.new as { user_name?: string; last_seen_at?: string } | undefined;
+          if (row?.user_name && row?.last_seen_at) {
+            setLastActiveMap((prev) => ({
+              ...prev,
+              [row.user_name!.toLowerCase()]: row.last_seen_at!,
+            }));
+          }
+        }
+      )
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, []);
 
   useEffect(() => {
     // Ghost mode: main admin never triggers "seen" read receipts on others' messages
@@ -2468,6 +2533,44 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     return gapMs >= 5 * 60 * 1000;
   };
 
+  const formatLastActive = useCallback((iso?: string | null): string | null => {
+    if (!iso) return null;
+    const ts = new Date(iso).getTime();
+    if (Number.isNaN(ts)) return null;
+    const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (diffSec < 60) return "just now";
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin}m ago`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return `${diffHr}h ago`;
+    return format(new Date(ts), "MMM d, h:mm a");
+  }, []);
+
+  const getLastActiveForProfile = useCallback(
+    (p?: UserProfile | null): string | null => {
+      if (!p || p.is_admin) return null;
+      const fromPresence = lastActiveMap[p.username.toLowerCase()];
+      if (fromPresence) return fromPresence;
+      // Fallback to latest message sent by this user if present in chat
+      for (let i = messages.length - 1; i >= 0; i--) {
+        const m = messages[i];
+        if (m.sender_id === p.id && m.file_type !== "ai" && m.file_type !== "ai-image") {
+          return m.created_at;
+        }
+      }
+      return null;
+    },
+    [lastActiveMap, messages]
+  );
+
+  const openProfileCardById = useCallback(
+    (senderId: string) => {
+      const p = profilesMap[senderId];
+      if (p) setProfileCardUser(p);
+    },
+    [profilesMap]
+  );
+
   const formatRecordingTime = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
   const getReactionsForMsg = (msgId: string) => reactions.filter((r) => r.message_id === msgId);
   const getGroupedReactions = (msgReactions: Reaction[]) => {
@@ -2653,12 +2756,23 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                           <Sparkles size={12} className="text-white" />
                         </div>
                       ) : (
-                        <UserAvatar
-                          name={getSenderProfile(msg.sender_id)?.full_name || getProfileName(msg.sender_id)}
-                          avatarUrl={getSenderProfile(msg.sender_id)?.avatar_url}
-                          size="xs"
-                          className="w-6 h-6"
-                        />
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openProfileCardById(msg.sender_id);
+                          }}
+                          className="rounded-full hover:opacity-90 active:scale-95 transition-transform cursor-pointer focus:outline-none"
+                          aria-label={`View ${getProfileName(msg.sender_id)} profile`}
+                          title="Tap to view profile & last active"
+                        >
+                          <UserAvatar
+                            name={getSenderProfile(msg.sender_id)?.full_name || getProfileName(msg.sender_id)}
+                            avatarUrl={getSenderProfile(msg.sender_id)?.avatar_url}
+                            size="xs"
+                            className="w-6 h-6"
+                          />
+                        </button>
                       )
                     )}
                   </div>
@@ -2667,18 +2781,21 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                   <div className={`relative flex flex-col ${isMine ? "items-end" : "items-start"}`} ref={(el) => { bubbleRefs.current[msg.id] = el; }}>
                     {!isMine && shouldShowSenderHeader(i) && (
                       <div className="flex items-center gap-1.5 mb-1 ml-1">
-                        <span className="text-[11px] font-semibold text-neutral-300">
-                          {isAiReply ? "Dyno AI" : getProfileName(msg.sender_id)}
-                        </span>
-                        {!isAiReply && getSenderProfile(msg.sender_id)?.username && (
-                          <span className="text-[10px] text-neutral-500">
-                            @{getSenderProfile(msg.sender_id)?.username}
+                        {isAiReply ? (
+                          <span className="text-[11px] font-semibold text-neutral-300">
+                            Dyno AI
                           </span>
-                        )}
-                        {!isAiReply && getSenderProfile(msg.sender_id)?.is_admin && (
-                          <span className="text-[9px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-white/10 text-white border border-white/15">
-                            Admin
-                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openProfileCardById(msg.sender_id);
+                            }}
+                            className="text-[11px] font-semibold text-neutral-300 hover:text-white transition-colors cursor-pointer"
+                          >
+                            {getProfileName(msg.sender_id)}
+                          </button>
                         )}
                       </div>
                     )}
@@ -3428,7 +3545,17 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                     const name = v.profile?.full_name || v.profile?.username || "Member";
                     const handle = v.profile?.username;
                     return (
-                      <div key={v.userId} className="flex items-center gap-3 px-4 py-2.5">
+                      <button
+                        type="button"
+                        key={v.userId}
+                        onClick={() => {
+                          if (v.profile) {
+                            setSeenByModalMsg(null);
+                            setProfileCardUser(v.profile);
+                          }
+                        }}
+                        className="w-full flex items-center gap-3 px-4 py-2.5 text-left hover:bg-white/5 transition-colors cursor-pointer"
+                      >
                         <UserAvatar name={name} avatarUrl={v.profile?.avatar_url} size="sm" />
                         <div className="min-w-0 flex-1">
                           <p className="text-xs font-medium text-white truncate">{name}</p>
@@ -3439,9 +3566,79 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                         <span className="text-[10px] text-neutral-500 shrink-0 tabular-nums">
                           {format(new Date(v.seenAt), "h:mm a")}
                         </span>
-                      </div>
+                      </button>
                     );
                   })
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* User Profile Card Popup — shows DP, full name, @username, and Last Active */}
+      {profileCardUser && (() => {
+        const isTargetGhost = !!profileCardUser.is_admin;
+        const isTargetOnline = !isTargetGhost && visibleOnlineUserIds.has(profileCardUser.id);
+        const lastActiveIso = getLastActiveForProfile(profileCardUser);
+        const lastActiveText = formatLastActive(lastActiveIso);
+        return (
+          <div
+            className="fixed inset-0 z-[99995] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setProfileCardUser(null)}
+          >
+            <div
+              className="w-full max-w-[300px] bg-[#0a0a0a] border border-white/15 rounded-2xl shadow-2xl overflow-hidden animate-message-in"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-end px-3 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setProfileCardUser(null)}
+                  className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-white/10 transition-colors"
+                  aria-label="Close user profile"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="px-6 pb-6 pt-1 flex flex-col items-center text-center">
+                <div className="relative">
+                  <UserAvatar
+                    name={profileCardUser.full_name}
+                    avatarUrl={profileCardUser.avatar_url}
+                    size="xl"
+                  />
+                  {!isTargetGhost && (
+                    <span
+                      className={`absolute bottom-1 right-1 w-4 h-4 rounded-full border-2 border-[#0a0a0a] ${
+                        isTargetOnline ? "bg-[#22c55e]" : "bg-neutral-700"
+                      }`}
+                    />
+                  )}
+                </div>
+
+                <h3 className="text-base font-semibold text-white mt-4 truncate max-w-full">
+                  {profileCardUser.full_name}
+                </h3>
+                <p className="text-xs text-neutral-400 mt-0.5 truncate max-w-full">
+                  @{profileCardUser.username}
+                </p>
+
+                {!isTargetGhost && (
+                  <div className="mt-4 pt-3.5 border-t border-white/10 w-full flex items-center justify-center gap-2 text-xs">
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        isTargetOnline ? "bg-[#22c55e]" : "bg-neutral-600"
+                      }`}
+                    />
+                    <span className={isTargetOnline ? "text-white font-medium" : "text-neutral-400"}>
+                      {isTargetOnline
+                        ? "Online now"
+                        : lastActiveText
+                        ? `Last active ${lastActiveText}`
+                        : "Offline"}
+                    </span>
+                  </div>
                 )}
               </div>
             </div>
@@ -3458,6 +3655,11 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
           currentUserId={userId}
           members={visibleMembers}
           onlineUserIds={visibleOnlineUserIds}
+          lastActiveMap={lastActiveMap}
+          onSelectMember={(member) => {
+            setShowAdminPortal(false);
+            setProfileCardUser(member);
+          }}
           mutedUsers={mutedUsersSet}
           bannedUsers={bannedUsersSet}
           onMuteUser={handleMuteUser}
@@ -3557,8 +3759,17 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                   .sort((a, b) => Number(visibleOnlineUserIds.has(b.id)) - Number(visibleOnlineUserIds.has(a.id)))
                   .map((m) => {
                     const isOn = visibleOnlineUserIds.has(m.id);
+                    const lastActiveTxt = !isOn ? formatLastActive(getLastActiveForProfile(m)) : null;
                     return (
-                      <div key={m.id} className="flex items-center gap-2.5 px-3.5 py-2.5">
+                      <button
+                        type="button"
+                        key={m.id}
+                        onClick={() => {
+                          setShowPresencePopup(false);
+                          setProfileCardUser(m);
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left hover:bg-white/5 transition-colors cursor-pointer"
+                      >
                         <div className="relative shrink-0">
                           <UserAvatar name={m.full_name} avatarUrl={m.avatar_url} size="sm" />
                           <span
@@ -3575,10 +3786,10 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                             </span>
                           </div>
                           <p className="text-[10px] text-neutral-500 truncate">
-                            @{m.username} · {isOn ? "Online" : "Offline"}
+                            @{m.username} · {isOn ? "Online" : lastActiveTxt ? `Active ${lastActiveTxt}` : "Offline"}
                           </p>
                         </div>
-                      </div>
+                      </button>
                     );
                   })
               )}
@@ -3690,6 +3901,8 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                 currentUserId={userId}
                 members={visibleMembers}
                 onlineUserIds={visibleOnlineUserIds}
+                lastActiveMap={lastActiveMap}
+                onSelectMember={(member) => setProfileCardUser(member)}
                 mutedUsers={mutedUsersSet}
                 bannedUsers={bannedUsersSet}
                 onMuteUser={handleMuteUser}

@@ -13,6 +13,8 @@ export interface AdminPortalProps {
   currentUserId: string;
   members: UserProfile[];
   onlineUserIds: Set<string>;
+  lastActiveMap?: Record<string, string>;
+  onSelectMember?: (member: UserProfile) => void;
   mutedUsers: Set<string>;
   bannedUsers: Set<string>;
   onMuteUser: (target: UserProfile) => void;
@@ -29,10 +31,27 @@ export interface AdminPortalProps {
   channelId?: string;
 }
 
+const formatRelativeActive = (iso?: string): string | null => {
+  if (!iso) return null;
+  const ts = new Date(iso).getTime();
+  if (Number.isNaN(ts)) return null;
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return "just now";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDays = Math.floor(diffHr / 24);
+  if (diffDays < 7) return `${diffDays}d ago`;
+  return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+};
+
 export const AdminPortal = ({
   currentUserId,
   members,
   onlineUserIds,
+  lastActiveMap,
+  onSelectMember,
   mutedUsers,
   bannedUsers,
   onMuteUser,
@@ -102,12 +121,20 @@ export const AdminPortal = ({
               const isOnline = onlineUserIds.has(member.id);
               const isMuted = mutedUsers.has(member.username.toLowerCase());
               const isBanned = bannedUsers.has(member.username.toLowerCase());
+              const lastActiveLabel = !isOnline
+                ? formatRelativeActive(lastActiveMap?.[member.username.toLowerCase()])
+                : null;
               return (
                 <div
                   key={member.id}
                   className="p-2 rounded-xl bg-[#0a0a0a] border border-white/10 space-y-2"
                 >
-                  <div className="flex items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => onSelectMember?.(member)}
+                    className="w-full flex items-center gap-2 min-w-0 text-left rounded-lg hover:bg-white/5 p-0.5 -m-0.5 transition-colors cursor-pointer"
+                    title="View profile & last active"
+                  >
                     <div className="relative shrink-0">
                       <UserAvatar name={member.full_name} avatarUrl={member.avatar_url} size="sm" />
                       <span
@@ -122,10 +149,18 @@ export const AdminPortal = ({
                       </p>
                       <p className="text-[10px] text-neutral-500 truncate leading-tight">
                         @{member.username}
-                        {isBanned ? " · banned" : isMuted ? " · muted" : ""}
+                        {isBanned
+                          ? " · banned"
+                          : isMuted
+                          ? " · muted"
+                          : isOnline
+                          ? " · Online"
+                          : lastActiveLabel
+                          ? ` · Active ${lastActiveLabel}`
+                          : ""}
                       </p>
                     </div>
-                  </div>
+                  </button>
                   <div className="grid grid-cols-2 gap-1.5">
                     {isMuted ? (
                       <button
