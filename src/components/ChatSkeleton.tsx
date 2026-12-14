@@ -145,3 +145,30 @@ export const SettingsSkeleton = () => (
     </div>
   </div>
 );
+
+export const AuthSkeleton = () => (
+  <div
+    className="min-h-screen w-full bg-black text-white flex flex-col items-center justify-center p-4 sm:p-6 relative overflow-hidden"
+    aria-busy="true"
+    aria-label="Loading authentication"
+  >
+    <div className="seamless-pattern" />
+
+    <div className="w-full max-w-[360px] relative z-10">
+      <div className="flex flex-col items-center text-center mb-8">
+        <div className="h-11 w-32 rounded-xl bg-white/[0.08] animate-pulse" />
+      </div>
+
+      <div className="bg-[#0a0a0a] border border-white/15 rounded-2xl p-6 sm:p-7 space-y-5">
+        <div className="flex flex-col items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-white/[0.07] border border-white/10 animate-pulse" />
+          <div className="w-24 h-4 rounded-md bg-white/[0.1] animate-pulse" />
+        </div>
+
+        <div className="w-full h-12 rounded-xl bg-black border border-white/10 animate-pulse" />
+
+        <div className="w-full h-10 rounded-xl bg-white/[0.14] animate-pulse" />
+      </div>
+    </div>
+  </div>
+);

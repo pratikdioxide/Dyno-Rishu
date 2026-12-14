@@ -1,11 +1,10 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
-import { useNavigate } from "react-router-dom";
+import { Navigate, useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { AVATAR_STYLES, getRandomAvatarUrl, getSuggestedAvatarList } from "@/lib/avatarApi";
 import type { UserProfile } from "@/components/chat/types";
 import { UserAvatar } from "@/components/chat/UserAvatar";
-import LoginPage from "@/components/LoginPage";
 import BannedPage from "@/components/BannedPage";
 import { SettingsSkeleton } from "@/components/ChatSkeleton";
 import {
@@ -207,7 +206,7 @@ const Settings = () => {
   }
 
   if (!user || !profile) {
-    return <LoginPage onLogin={() => {}} />;
+    return <Navigate to="/auth" replace />;
   }
 
   if (isBanned) {
@@ -434,7 +433,7 @@ const Settings = () => {
 
   const onSignOutClick = async () => {
     await handleLogout();
-    navigate("/", { replace: true });
+    navigate("/auth", { replace: true });
   };
 
   return (
