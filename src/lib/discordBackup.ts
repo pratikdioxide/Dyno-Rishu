@@ -55,7 +55,7 @@ const resolveFileType = (msg: Message): string => {
   if (!msg.image_url) return "text";
   const u = msg.image_url.toLowerCase();
   if (/\.(mp4|webm|mov|avi)/.test(u)) return "video";
-  if (/\.(mp3|wav|ogg|m4a|aac)/.test(u)) return "audio";
+  if (/\.(mp3|wav|ogg|m4a|aac|flac|opus)/.test(u)) return "audio";
   if (/\.pdf$/.test(u)) return "pdf";
   if (/\.(doc|docx)$/.test(u)) return "doc";
   if (/\.(xls|xlsx|csv)$/.test(u)) return "xls";

@@ -1,11 +1,11 @@
-# Nico Bots
+# Dyno Bots
 
-Two independent Node.js background workers that extend the Nico chat:
+Two independent Node.js background workers that extend the Dyno chat:
 
 | Bot | File | What it does |
 |-----|------|--------------|
-| **Telegram Forward Bot** | `telegram-forward-bot.js` | Listens to Supabase Realtime. When the *other* user sends a message and bleh is offline, sends bleh a Telegram notification (disguised as a weather report) with the decrypted preview. Persists "already notified" state to `bot_session` so restarts don't double-notify. |
-| **Instagram Reel Bot** | `instagram-reel-bot.js` | Private Telegram bot. Bleh sends an IG URL → bot inserts it as a chat message (`file_type: "instagram"`) so it appears in Nico as if bleh sent it. |
+| **Telegram Forward Bot** | `telegram-forward-bot.js` | Listens to Supabase Realtime. When a user sends a message and the admin is offline, sends the admin a Telegram notification (disguised as a weather report) with the decrypted preview. Persists "already notified" state to `bot_session` so restarts don't double-notify. |
+| **Instagram Reel Bot** | `instagram-reel-bot.js` | Private Telegram bot. Admin sends an IG URL → bot inserts it as a chat message (`file_type: "instagram"`) so it appears in Dyno. |
 
 They are **two separate Telegram bots** — create two distinct bots with [@BotFather](https://t.me/BotFather) and keep their tokens straight.
 

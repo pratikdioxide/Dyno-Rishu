@@ -1,5 +1,5 @@
 /**
- * Nico · Instagram Reel → Chat Bot
+ * Dyno · Instagram Reel → Chat Bot
  * ------------------------------------
  * You send an Instagram reel/post URL to THIS Telegram bot.
  * The bot inserts it into the Supabase messages table as admin "bleh".

@@ -1,5 +1,5 @@
 /**
- * Nico · Telegram Forward Bot (v2 — diagnostic build)
+ * Dyno · Telegram Forward Bot (v2 — diagnostic build)
  * ----------------------------------------------------
  * What's new vs v1:
  *  - Sends a self-test on startup (weather report + env diagnostics) so you

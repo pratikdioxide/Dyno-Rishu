@@ -57,29 +57,31 @@ Dyno includes a built-in **Vercel Serverless Discord Backup API** (`/api/discord
    - In Discord, click **+** on the left sidebar -> **Create My Own** -> **For me and my friends** -> name it e.g. `Dyno Backups`.
 
 2. **Create Backup Channel(s)**
-   - **Minimum setup (1 channel):** Create a text channel called `#dyno-backup`. All messages, images, videos, voice notes, and files will be backed up here.
-   - **Optional split-channel setup:** You can also create dedicated channels for media routing:
-     - `#chat-backup` (all text messages + fallback for everything)
-     - `#images-backup` (photos & GIFs)
-     - `#videos-backup` (videos)
-     - `#files-backup` (voice notes, PDFs, ZIPs, and other documents)
+   - **Minimum setup (1 channel):** Create a text channel called `#dyno-backup`. All messages, images, videos, voice notes, MP3 audio, and files will be backed up here.
+   - **Recommended split-channel setup:** Create separate channels so every media type has its own clean feed alongside the main chat channel:
+     - `#chat-backup` — all messages + master feed (`DISCORD_WEBHOOK_URL`)
+     - `#images-backup` — photos, GIFs & stickers (`DISCORD_IMAGES_WEBHOOK_URL`)
+     - `#videos-backup` — videos (`DISCORD_VIDEOS_WEBHOOK_URL`)
+     - `#voice-backup` — voice messages, MP3s & audio files (`DISCORD_AUDIO_WEBHOOK_URL`)
+     - `#files-backup` — PDFs, ZIPs, documents & other files (`DISCORD_FILES_WEBHOOK_URL`)
 
 3. **Create Webhook URL(s)**
-   - Hover over your backup channel and click the **Edit Channel** (gear) icon.
+   - Hover over each backup channel and click the **Edit Channel** (gear) icon.
    - Go to **Integrations** -> **Webhooks** -> **New Webhook**.
-   - Name it `Dyno Backup` and click **Copy Webhook URL**.
-   - Repeat for optional split channels if you want media separated by type.
+   - Name it (e.g. `Dyno Voice Backup`) and click **Copy Webhook URL**.
+   - Repeat for each channel you want enabled.
 
 4. **Add Environment Variables (Server-Side Only)**
    Add the copied webhook URL(s) to your `.env` (local) and **Vercel Project Settings -> Environment Variables** (production):
 
    ```bash
-   # Required — primary channel for all chat backups
+   # Primary channel — receives all chat messages & media
    DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/YOUR_ID/YOUR_TOKEN
 
-   # Optional — route media types to separate Discord channels
+   # Separate dedicated channels by media type
    DISCORD_IMAGES_WEBHOOK_URL=https://discord.com/api/webhooks/...
    DISCORD_VIDEOS_WEBHOOK_URL=https://discord.com/api/webhooks/...
+   DISCORD_AUDIO_WEBHOOK_URL=https://discord.com/api/webhooks/...
    DISCORD_FILES_WEBHOOK_URL=https://discord.com/api/webhooks/...
    ```
 
@@ -108,10 +110,11 @@ Dyno is pre-configured in `vercel.json` for zero-config full serverless deployme
 | --- | --- | --- | --- |
 | `VITE_SUPABASE_URL` | Yes | Client & Server | Your Supabase project URL (`https://xxxx.supabase.co`) |
 | `VITE_SUPABASE_PUBLISHABLE_KEY` | Yes | Client & Server | Your Supabase `anon` public API key |
-| `DISCORD_WEBHOOK_URL` | Recommended | Server only | Primary Discord Webhook URL for backing up messages & media |
-| `DISCORD_IMAGES_WEBHOOK_URL` | Optional | Server only | Dedicated Discord Webhook URL for image/GIF backups |
+| `DISCORD_WEBHOOK_URL` | Recommended | Server only | Primary Discord Webhook URL for backing up all messages & media |
+| `DISCORD_IMAGES_WEBHOOK_URL` | Optional | Server only | Dedicated Discord Webhook URL for image/GIF/sticker backups |
 | `DISCORD_VIDEOS_WEBHOOK_URL` | Optional | Server only | Dedicated Discord Webhook URL for video backups |
-| `DISCORD_FILES_WEBHOOK_URL` | Optional | Server only | Dedicated Discord Webhook URL for audio/document backups |
+| `DISCORD_AUDIO_WEBHOOK_URL` | Optional | Server only | Dedicated Discord Webhook URL for voice messages, MP3 & audio backups |
+| `DISCORD_FILES_WEBHOOK_URL` | Optional | Server only | Dedicated Discord Webhook URL for PDF, ZIP & document backups |
 | `VITE_GIPHY_API_KEY` | Optional | Client | Enables GIF & Sticker search in the emoji picker |
 | `GROQ_API_KEY` / `OPENAI_API_KEY` | Optional | Server only | Enables `@ai` replies in `/api/ai-reply` |
 | `HF_API_KEY` | Optional | Server only | Enables `@ai-image` generation in `/api/ai-image` |

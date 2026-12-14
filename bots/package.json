@@ -1,7 +1,7 @@
 {
-  "name": "nico-bots",
+  "name": "dyno-bots",
   "version": "1.0.0",
-  "description": "Nico background bots — deploy each on Render as a separate service",
+  "description": "Dyno background bots — deploy each on Render as a separate service",
   "scripts": {
     "ig-bot": "node instagram-reel-bot.js",
     "tg-bot": "node telegram-forward-bot.js"

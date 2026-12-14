@@ -1,4 +1,4 @@
-// Nico · Telegram notify (server-side)
+// Dyno · Telegram notify (server-side)
 // Triggered by an AFTER INSERT trigger on public.messages via pg_net.
 // If sender is NOT admin AND admin is offline AND we haven't notified
 // in the last 30 minutes -> send a "weather report" disguised ping to

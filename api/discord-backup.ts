@@ -1,13 +1,14 @@
 // Vercel Serverless Function — POST /api/discord-backup
-// Backs up global chat messages, images, GIFs, videos, voice/audio, and files
+// Backs up global chat messages, images, GIFs, videos, voice/MP3 audio, and files
 // to Discord via server-side webhooks (webhook URLs never ship to the browser).
 //
-// Required env var on Vercel:
+// Env vars on Vercel (Server-side only — never prefix with VITE_):
 //   DISCORD_WEBHOOK_URL        = main Discord webhook (receives all messages + media)
-// Optional media-type routing env vars:
-//   DISCORD_IMAGES_WEBHOOK_URL = optional channel webhook for images/GIFs/stickers
-//   DISCORD_VIDEOS_WEBHOOK_URL = optional channel webhook for videos
-//   DISCORD_FILES_WEBHOOK_URL  = optional channel webhook for audio/voice & files
+//   DISCORD_IMAGES_WEBHOOK_URL = separate channel webhook for images/GIFs/stickers
+//   DISCORD_VIDEOS_WEBHOOK_URL = separate channel webhook for videos
+//   DISCORD_AUDIO_WEBHOOK_URL  = separate channel webhook for voice messages & MP3/audio
+//                                (also accepts DISCORD_VOICE_WEBHOOK_URL as an alias)
+//   DISCORD_FILES_WEBHOOK_URL  = separate channel webhook for PDFs, ZIPs & other files
 //
 // Modes:
 //   mode: "message" (default) — backs up a single chat message with native file attachment
@@ -40,13 +41,30 @@ interface ArchiveBackupBody {
   embeds?: unknown[];
 }
 
+function isAllowedDiscordWebhook(rawUrl: string | undefined): rawUrl is string {
+  if (!rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    const validHost =
+      host === "discord.com" ||
+      host === "discordapp.com" ||
+      host === "canary.discord.com" ||
+      host === "ptb.discord.com";
+    return validHost && parsed.pathname.startsWith("/api/webhooks/");
+  } catch {
+    return false;
+  }
+}
+
 function isAllowedMediaUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== "https:") return false;
     const host = parsed.hostname.toLowerCase();
 
-    // Block loopback / private IP literals
+    // Block loopback / private / link-local IP literals
     if (
       host === "localhost" ||
       host === "127.0.0.1" ||
@@ -78,23 +96,44 @@ function isAllowedMediaUrl(rawUrl: string): boolean {
   }
 }
 
+type MediaCategory = "image" | "video" | "audio" | "file";
+
+function detectMediaCategory(url: string, ft: string | null | undefined): MediaCategory {
+  const t = (ft || "").toLowerCase();
+  if (t === "audio" || t === "voice") return "audio";
+  if (t === "video") return "video";
+  if (["image", "gif", "sticker", "spoiler", "ai-image"].includes(t)) return "image";
+
+  const clean = url.toLowerCase().split("?")[0];
+  if (/\.(mp3|wav|ogg|m4a|aac|flac|opus)$/.test(clean)) return "audio";
+  if (/\.(mp4|mov|avi|mkv|webm)$/.test(clean)) return "video";
+  if (/\.(png|jpg|jpeg|gif|webp|avif)$/.test(clean)) return "image";
+  return "file";
+}
+
 function guessContentType(url: string, ft: string | null | undefined): string {
   const clean = url.toLowerCase().split("?")[0];
-  if (clean.endsWith(".mp4")) return "video/mp4";
-  if (clean.endsWith(".webm")) return "video/webm";
-  if (clean.endsWith(".mov")) return "video/quicktime";
+  const t = (ft || "").toLowerCase();
+
+  if (clean.endsWith(".webm") && (t === "audio" || t === "voice")) return "audio/webm";
   if (clean.endsWith(".mp3")) return "audio/mpeg";
   if (clean.endsWith(".wav")) return "audio/wav";
   if (clean.endsWith(".ogg")) return "audio/ogg";
   if (clean.endsWith(".m4a")) return "audio/mp4";
+  if (clean.endsWith(".aac")) return "audio/aac";
+  if (clean.endsWith(".flac")) return "audio/flac";
+  if (clean.endsWith(".opus")) return "audio/opus";
+  if (clean.endsWith(".mp4")) return "video/mp4";
+  if (clean.endsWith(".webm")) return "video/webm";
+  if (clean.endsWith(".mov")) return "video/quicktime";
   if (clean.endsWith(".gif")) return "image/gif";
   if (clean.endsWith(".png")) return "image/png";
   if (clean.endsWith(".jpg") || clean.endsWith(".jpeg")) return "image/jpeg";
   if (clean.endsWith(".webp")) return "image/webp";
   if (clean.endsWith(".pdf")) return "application/pdf";
-  const t = (ft || "").toLowerCase();
+
+  if (t === "audio" || t === "voice") return "audio/mpeg";
   if (t === "video") return "video/mp4";
-  if (t === "audio") return "audio/mpeg";
   if (t === "gif") return "image/gif";
   if (t === "image" || t === "sticker" || t === "spoiler" || t === "ai-image") return "image/png";
   return "application/octet-stream";
@@ -107,6 +146,7 @@ function guessFilename(url: string, ft: string | null | undefined): string {
   const extMap: Record<string, string> = {
     video: "mp4",
     audio: "mp3",
+    voice: "mp3",
     gif: "gif",
     image: "png",
     sticker: "png",
@@ -170,25 +210,32 @@ async function postAttachmentToDiscord(
   return res.ok;
 }
 
-function getTargetWebhooks(fileType: string | null | undefined, hasMedia: boolean): string[] {
+function getTargetWebhooks(mediaUrl: string | null | undefined, fileType: string | null | undefined): string[] {
   const targets: string[] = [];
-  const mainWebhook = process.env.DISCORD_WEBHOOK_URL?.trim();
-  if (mainWebhook) targets.push(mainWebhook);
+  const add = (url: string | undefined) => {
+    const trimmed = url?.trim();
+    if (isAllowedDiscordWebhook(trimmed) && !targets.includes(trimmed)) {
+      targets.push(trimmed);
+    }
+  };
 
-  if (!hasMedia) return targets;
+  // Primary channel receives all messages + media
+  add(process.env.DISCORD_WEBHOOK_URL);
 
-  const ft = (fileType || "").toLowerCase();
-  const imagesWebhook = process.env.DISCORD_IMAGES_WEBHOOK_URL?.trim();
-  const videosWebhook = process.env.DISCORD_VIDEOS_WEBHOOK_URL?.trim();
-  const filesWebhook = process.env.DISCORD_FILES_WEBHOOK_URL?.trim();
+  if (!mediaUrl) return targets;
 
-  if (["image", "gif", "sticker", "spoiler", "ai-image"].includes(ft) && imagesWebhook && !targets.includes(imagesWebhook)) {
-    targets.push(imagesWebhook);
-  } else if (ft === "video" && videosWebhook && !targets.includes(videosWebhook)) {
-    targets.push(videosWebhook);
-  } else if (filesWebhook && !targets.includes(filesWebhook)) {
-    targets.push(filesWebhook);
+  // Separate dedicated channel by media category
+  const category = detectMediaCategory(mediaUrl, fileType);
+  if (category === "image") {
+    add(process.env.DISCORD_IMAGES_WEBHOOK_URL);
+  } else if (category === "video") {
+    add(process.env.DISCORD_VIDEOS_WEBHOOK_URL);
+  } else if (category === "audio") {
+    add(process.env.DISCORD_AUDIO_WEBHOOK_URL || process.env.DISCORD_VOICE_WEBHOOK_URL);
+  } else {
+    add(process.env.DISCORD_FILES_WEBHOOK_URL);
   }
+
   return targets;
 }
 
@@ -212,15 +259,14 @@ export default async function handler(req: any, res: any) {
     return;
   }
 
-  const mainWebhook = process.env.DISCORD_WEBHOOK_URL?.trim();
-  if (!mainWebhook) {
-    res.status(200).json({ ok: false, skipped: true, reason: "DISCORD_WEBHOOK_URL not configured" });
-    return;
-  }
-
   try {
     // ── Archive / summary relay mode ───────────────────────────────────────
     if (body.mode === "archive") {
+      const mainWebhook = process.env.DISCORD_WEBHOOK_URL?.trim();
+      if (!isAllowedDiscordWebhook(mainWebhook)) {
+        res.status(200).json({ ok: false, skipped: true, reason: "DISCORD_WEBHOOK_URL not configured" });
+        return;
+      }
       const safePayload = {
         content: typeof body.content === "string" ? body.content.slice(0, 1900) : undefined,
         username: typeof body.username === "string" ? body.username.slice(0, 80) : "Dyno Backup",
@@ -235,6 +281,12 @@ export default async function handler(req: any, res: any) {
 
     // ── Single real-time message & media backup mode ───────────────────────
     const msg = body as MessageBackupBody;
+    const webhooks = getTargetWebhooks(msg.image_url, msg.file_type);
+    if (webhooks.length === 0) {
+      res.status(200).json({ ok: false, skipped: true, reason: "No Discord backup webhook configured" });
+      return;
+    }
+
     const senderLabel = (msg.sender || "User").toString().slice(0, 80);
     const avatarUrl = typeof msg.sender_avatar === "string" && msg.sender_avatar.startsWith("https://") ? msg.sender_avatar : undefined;
 
@@ -248,7 +300,6 @@ export default async function handler(req: any, res: any) {
       lines.push(msg.content);
     }
     const contentText = lines.join("\n").slice(0, 1900) || undefined;
-    const webhooks = getTargetWebhooks(msg.file_type, !!msg.image_url);
 
     // Media message: fetch binary safely and upload as native Discord attachment
     if (msg.image_url) {
@@ -260,6 +311,7 @@ export default async function handler(req: any, res: any) {
       let bytes: ArrayBuffer | null = null;
       let contentType = guessContentType(msg.image_url, msg.file_type);
       const filename = guessFilename(msg.image_url, msg.file_type);
+      const category = detectMediaCategory(msg.image_url, msg.file_type);
       let fallbackReason = "";
 
       try {
@@ -273,7 +325,10 @@ export default async function handler(req: any, res: any) {
           } else {
             bytes = buf;
             const headerCt = mediaRes.headers.get("content-type");
-            if (headerCt) contentType = headerCt;
+            // Keep audio MIME type for voice notes even if storage serves generic octet-stream or video/webm
+            if (headerCt && !(category === "audio" && !headerCt.startsWith("audio/"))) {
+              contentType = headerCt;
+            }
           }
         }
       } catch {
@@ -308,18 +363,27 @@ export default async function handler(req: any, res: any) {
         }),
       );
 
-      res.status(200).json({ ok: results.every(Boolean), mode: bytes ? "attachment" : "link-fallback", channels: webhooks.length });
+      res.status(200).json({
+        ok: results.every(Boolean),
+        mode: bytes ? "attachment" : "link-fallback",
+        category,
+        channels: webhooks.length,
+      });
       return;
     }
 
     // Text-only message
-    const ok = await postJsonToDiscord(mainWebhook, {
-      username: senderLabel,
-      avatar_url: avatarUrl,
-      content: contentText ?? "*(empty message)*",
-      allowed_mentions: { parse: [] as string[] },
-    });
-    res.status(200).json({ ok, mode: "text" });
+    const results = await Promise.all(
+      webhooks.map((wh) =>
+        postJsonToDiscord(wh, {
+          username: senderLabel,
+          avatar_url: avatarUrl,
+          content: contentText ?? "*(empty message)*",
+          allowed_mentions: { parse: [] as string[] },
+        }),
+      ),
+    );
+    res.status(200).json({ ok: results.every(Boolean), mode: "text", channels: webhooks.length });
   } catch (err) {
     console.error("[discord-backup]", err);
     res.status(500).json({ ok: false, error: "Backup failed" });
