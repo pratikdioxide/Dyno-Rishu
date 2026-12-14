@@ -85,11 +85,40 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   const [profilesMap, setProfilesMap] = useState<Record<string, UserProfile>>({
     [profile.id]: profile,
   });
+  const profilesMapRef = useRef<Record<string, UserProfile>>({ [profile.id]: profile });
   const membersList = useMemo(() => Object.values(profilesMap), [profilesMap]);
-  const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(() => new Set([profile.id]));
+  // Main admin (1st signed-up user) is a ghost: hidden from dropdowns, dashboard, and online counts
+  const visibleMembers = useMemo(
+    () => membersList.filter((m) => !m.is_admin),
+    [membersList]
+  );
+  const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(
+    () => new Set(isAdmin ? [] : [profile.id])
+  );
+  const visibleOnlineUserIds = useMemo(() => {
+    const next = new Set<string>();
+    onlineUserIds.forEach((id) => {
+      if (!profilesMap[id]?.is_admin) next.add(id);
+    });
+    return next;
+  }, [onlineUserIds, profilesMap]);
   const [typingUsers, setTypingUsers] = useState<Array<{ id: string; name: string }>>([]);
   const [mutedUsersSet, setMutedUsersSet] = useState<Set<string>>(new Set());
   const [bannedUsersSet, setBannedUsersSet] = useState<Set<string>>(new Set());
+  type ReadReceiptRow = {
+    user_id: string;
+    last_seen_message_id: string | null;
+    last_seen_created_at: string;
+    seen_at: string;
+  };
+  const [readReceipts, setReadReceipts] = useState<Record<string, ReadReceiptRow>>({});
+  const [seenByModalMsg, setSeenByModalMsg] = useState<Message | null>(null);
+  const lastReportedSeenMsgIdRef = useRef<string | null>(null);
+  const messagesChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+
+  useEffect(() => {
+    profilesMapRef.current = profilesMap;
+  }, [profilesMap]);
 
   useEffect(() => {
     setProfilesMap((prev) => ({ ...prev, [profile.id]: profile }));
@@ -387,8 +416,14 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     };
   }, [profile]);
 
-  // Persist own presence heartbeat in user_presence
+  // Persist own presence heartbeat in user_presence (skipped for ghost main admin)
   useEffect(() => {
+    if (isAdmin) {
+      // Ensure no stale online row remains for the main admin
+      supabase.from("user_presence").delete().eq("user_name", userDisplayName).then();
+      return;
+    }
+
     const markOnline = async () => {
       await supabase.from("user_presence").upsert(
         { user_name: userDisplayName, is_online: true, last_seen_at: new Date().toISOString() },
@@ -425,9 +460,9 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
         { onConflict: "user_name" }
       );
     };
-  }, [userId, userDisplayName, userFullName]);
+  }, [userId, userDisplayName, userFullName, isAdmin]);
 
-  // Multi-user realtime presence & typing indicator
+  // Multi-user realtime presence & typing indicator (main admin observes silently as a ghost)
   useEffect(() => {
     const presenceChannel = supabase.channel("dyno-global-presence", {
       config: { presence: { key: userId } },
@@ -436,7 +471,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
 
     const syncState = () => {
       const state = presenceChannel.presenceState();
-      const online = new Set<string>([userId]);
+      const online = new Set<string>(isAdmin ? [] : [userId]);
       const typing: Array<{ id: string; name: string }> = [];
 
       Object.entries(state).forEach(([key, entries]) => {
@@ -449,6 +484,8 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
         if (!list || list.length === 0) return;
         const latest = list[list.length - 1];
         const uid = latest.user_id || key;
+        // Never surface the ghost main admin in online or typing lists
+        if (profilesMapRef.current[uid]?.is_admin) return;
         online.add(uid);
         if (uid !== userId && latest.typing) {
           typing.push({
@@ -476,20 +513,22 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
       .subscribe(async (status) => {
         if (status === "SUBSCRIBED") {
           presenceSubscribedRef.current = true;
-          await presenceChannel.track({
-            user_id: userId,
-            username: userDisplayName,
-            full_name: userFullName,
-            online_at: new Date().toISOString(),
-            typing: false,
-          });
+          if (!isAdmin) {
+            await presenceChannel.track({
+              user_id: userId,
+              username: userDisplayName,
+              full_name: userFullName,
+              online_at: new Date().toISOString(),
+              typing: false,
+            });
+          }
         }
       });
 
     const handleVisibility = () => {
       if (document.hidden) {
         isTypingRef.current = false;
-        if (presenceSubscribedRef.current && presenceChannelRef.current) {
+        if (!isAdmin && presenceSubscribedRef.current && presenceChannelRef.current) {
           presenceChannelRef.current.track({
             user_id: userId,
             username: userDisplayName,
@@ -509,13 +548,16 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     return () => {
       presenceSubscribedRef.current = false;
       document.removeEventListener("visibilitychange", handleVisibility);
-      presenceChannel.untrack();
+      if (!isAdmin) {
+        presenceChannel.untrack();
+      }
       supabase.removeChannel(presenceChannel);
     };
-  }, [userId, userDisplayName, userFullName]);
+  }, [userId, userDisplayName, userFullName, isAdmin]);
 
   const broadcastTyping = useCallback(
     (isTyping: boolean) => {
+      if (isAdmin) return;
       if (isTypingRef.current === isTyping) return;
       isTypingRef.current = isTyping;
       if (!presenceSubscribedRef.current || !presenceChannelRef.current) return;
@@ -527,7 +569,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
         typing: isTyping,
       });
     },
-    [userId, userDisplayName, userFullName]
+    [userId, userDisplayName, userFullName, isAdmin]
   );
 
   useEffect(() => {
@@ -577,19 +619,98 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
         }
         setBannedUsersSet(activeBans);
       }
+
+      // Fetch per-user Instagram-style read receipts (best-effort if table exists)
+      try {
+        const { data: receipts } = await (supabase.from("chat_read_receipts" as any) as any).select("*");
+        if (receipts && Array.isArray(receipts)) {
+          const map: Record<string, ReadReceiptRow> = {};
+          for (const r of receipts as ReadReceiptRow[]) {
+            if (r?.user_id && !profilesMapRef.current[r.user_id]?.is_admin) {
+              map[r.user_id] = r;
+            }
+          }
+          setReadReceipts(map);
+        }
+      } catch {
+        // Ignore if chat_read_receipts migration hasn't been applied yet
+      }
     };
     fetchData();
   }, [userId, userDisplayName]);
 
   useEffect(() => {
-    if (!tabFocused) return;
+    // Ghost mode: main admin never triggers "seen" read receipts on others' messages
+    if (!tabFocused || isAdmin) return;
     const unseenFromOther = messages.filter((m) => m.sender_id !== userId && !m.seen_at && !lastSeenIdsRef.current.has(m.id));
     if (unseenFromOther.length > 0) {
       const ids = unseenFromOther.map((m) => m.id);
       ids.forEach((id) => lastSeenIdsRef.current.add(id));
       supabase.rpc("mark_messages_seen", { message_ids: ids }).then();
     }
-  }, [messages, tabFocused, userId]);
+
+    // Track latest persisted message seen by this user for Instagram-style seen avatars
+    let latestPersisted: Message | null = null;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (!m.id.startsWith("optimistic-") && m.file_type !== "ai" && m.file_type !== "ai-image") {
+        latestPersisted = m;
+        break;
+      }
+    }
+    if (latestPersisted && lastReportedSeenMsgIdRef.current !== latestPersisted.id) {
+      lastReportedSeenMsgIdRef.current = latestPersisted.id;
+      const nowIso = new Date().toISOString();
+      const receipt: ReadReceiptRow = {
+        user_id: userId,
+        last_seen_message_id: latestPersisted.id,
+        last_seen_created_at: latestPersisted.created_at,
+        seen_at: nowIso,
+      };
+      setReadReceipts((prev) => ({ ...prev, [userId]: receipt }));
+      // Persist to DB (best-effort)
+      (supabase.from("chat_read_receipts" as any) as any)
+        .upsert(receipt, { onConflict: "user_id" })
+        .then(() => {}, () => {});
+      // Also broadcast live so receipts update immediately even before DB migration runs
+      messagesChannelRef.current?.send({
+        type: "broadcast",
+        event: "read_receipt",
+        payload: receipt,
+      });
+    }
+  }, [messages, tabFocused, userId, isAdmin]);
+
+  // Realtime subscription for per-user read receipts table
+  useEffect(() => {
+    const channel = supabase
+      .channel("dyno-read-receipts-rt")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "chat_read_receipts" },
+        (payload) => {
+          if (payload.eventType === "DELETE") {
+            const oldRow = payload.old as { user_id?: string } | undefined;
+            if (oldRow?.user_id) {
+              setReadReceipts((prev) => {
+                const next = { ...prev };
+                delete next[oldRow.user_id!];
+                return next;
+              });
+            }
+            return;
+          }
+          const row = payload.new as ReadReceiptRow | undefined;
+          if (!row?.user_id) return;
+          if (profilesMapRef.current[row.user_id]?.is_admin) return;
+          setReadReceipts((prev) => ({ ...prev, [row.user_id]: row }));
+        }
+      )
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, []);
 
   useEffect(() => {
     const channel = supabase.channel("nest-messages-rt", { config: { broadcast: { self: true } } })
@@ -614,8 +735,18 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
       .on("postgres_changes", { event: "DELETE", schema: "public", table: "messages" }, (payload) => {
         setMessages((prev) => prev.filter((m) => m.id !== payload.old.id));
       })
+      .on("broadcast", { event: "read_receipt" }, (payload) => {
+        const row = payload.payload as ReadReceiptRow | undefined;
+        if (!row?.user_id) return;
+        if (profilesMapRef.current[row.user_id]?.is_admin) return;
+        setReadReceipts((prev) => ({ ...prev, [row.user_id]: row }));
+      })
       .subscribe();
-    return () => { supabase.removeChannel(channel); };
+    messagesChannelRef.current = channel;
+    return () => {
+      messagesChannelRef.current = null;
+      supabase.removeChannel(channel);
+    };
   }, [userId]);
 
   useEffect(() => {
@@ -2131,13 +2262,85 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     return gapMs >= 5 * 60 * 1000;
   };
 
-  const lastSeenMsgId = useMemo(() => {
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const m = messages[i];
-      if (m.sender_id === userId && m.seen_at && m.file_type !== "ai" && m.file_type !== "ai-image") return m.id;
+  // Map each message ID to the non-ghost users whose latest seen position lands on that message (Instagram-style)
+  const seenAvatarsByMessageId = useMemo(() => {
+    const map: Record<string, Array<{ userId: string; profile?: UserProfile; seenAt: string }>> = {};
+    if (messages.length === 0) return map;
+
+    // Map secondary grouped media IDs to their visible first message ID
+    const hiddenToVisibleId = new Map<string, string>();
+    msgIdToGroup.forEach((group, firstId) => {
+      for (const gm of group) {
+        hiddenToVisibleId.set(gm.id, firstId);
+      }
+    });
+
+    const msgById = new Map<string, Message>();
+    for (const m of messages) {
+      msgById.set(m.id, m);
     }
-    return null;
-  }, [messages, userId]);
+
+    Object.values(readReceipts).forEach((receipt) => {
+      if (!receipt?.user_id || !receipt.last_seen_message_id) return;
+      if (receipt.user_id === userId) return;
+      const p = profilesMap[receipt.user_id];
+      if (p?.is_admin) return;
+
+      let targetMsg: Message | undefined = msgById.get(receipt.last_seen_message_id);
+      if (!targetMsg) {
+        const receiptTs = new Date(receipt.last_seen_created_at).getTime();
+        for (let i = messages.length - 1; i >= 0; i--) {
+          const m = messages[i];
+          if (m.id.startsWith("optimistic-") || m.file_type === "ai" || m.file_type === "ai-image") continue;
+          if (new Date(m.created_at).getTime() <= receiptTs) {
+            targetMsg = m;
+            break;
+          }
+        }
+      }
+      if (!targetMsg) return;
+
+      // Resolve grouped photo messages to the rendered parent message
+      const renderedId = hiddenToVisibleId.get(targetMsg.id) || targetMsg.id;
+      const renderedMsg = msgById.get(renderedId) || targetMsg;
+
+      // Don't show a user's seen icon on a message they sent themselves
+      if (renderedMsg.sender_id === receipt.user_id) return;
+
+      if (!map[renderedMsg.id]) map[renderedMsg.id] = [];
+      map[renderedMsg.id].push({
+        userId: receipt.user_id,
+        profile: p,
+        seenAt: receipt.seen_at,
+      });
+    });
+
+    return map;
+  }, [readReceipts, messages, userId, profilesMap, msgIdToGroup]);
+
+  // All non-ghost users who have seen a given message (for the tap-to-view "Seen by" popup)
+  const getSeenUsersForMessage = useCallback(
+    (msg: Message) => {
+      const msgTs = new Date(msg.created_at).getTime();
+      const list: Array<{ userId: string; profile?: UserProfile; seenAt: string }> = [];
+      Object.values(readReceipts).forEach((receipt) => {
+        if (!receipt?.user_id || !receipt.last_seen_message_id) return;
+        if (receipt.user_id === msg.sender_id) return;
+        const p = profilesMap[receipt.user_id];
+        if (p?.is_admin) return;
+        const receiptTs = new Date(receipt.last_seen_created_at).getTime();
+        if (receipt.last_seen_message_id === msg.id || receiptTs >= msgTs) {
+          list.push({
+            userId: receipt.user_id,
+            profile: p,
+            seenAt: receipt.seen_at,
+          });
+        }
+      });
+      return list.sort((a, b) => new Date(b.seenAt).getTime() - new Date(a.seenAt).getTime());
+    },
+    [readReceipts, profilesMap]
+  );
 
   const shouldShowSenderHeader = (index: number): boolean => {
     const msg = messages[index];
@@ -2297,7 +2500,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
           const msgReactions = getReactionsForMsg(msg.id);
           const groupedReactions = getGroupedReactions(msgReactions);
           const isHighlighted = highlightedMsgId === msg.id;
-          const isLastSeen = lastSeenMsgId === msg.id;
+          const seenAtThisMsg = seenAvatarsByMessageId[msg.id] || [];
           const isGame = isGameMessage(msg.content);
           const isLeaderboard = msg.content === "__LEADERBOARD__";
           const isCall = isCallMessage(msg.content);
@@ -2737,9 +2940,32 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                   </div>
                 </div>
               </div>
-              {isMine && isLastSeen && (
+              {seenAtThisMsg.length > 0 && (
                 <div className="flex justify-end mt-1 mr-1 animate-message-in">
-                  <span className="text-[10px] text-neutral-500 font-medium">Seen</span>
+                  <button
+                    type="button"
+                    onClick={() => setSeenByModalMsg(msg)}
+                    className="inline-flex items-center gap-1 py-0.5 px-1 rounded-full hover:bg-white/10 active:scale-95 transition-all cursor-pointer"
+                    aria-label={`Seen by ${seenAtThisMsg.map((s) => s.profile?.full_name || s.profile?.username || "member").join(", ")}`}
+                    title="Tap to see who viewed this message"
+                  >
+                    <span className="flex items-center -space-x-1.5">
+                      {seenAtThisMsg.slice(0, 5).map((s) => (
+                        <UserAvatar
+                          key={s.userId}
+                          name={s.profile?.full_name || s.profile?.username || "User"}
+                          avatarUrl={s.profile?.avatar_url}
+                          size="xxs"
+                          className="ring-2 ring-black"
+                        />
+                      ))}
+                    </span>
+                    {seenAtThisMsg.length > 5 && (
+                      <span className="text-[10px] font-medium text-neutral-400 pl-0.5 tabular-nums">
+                        +{seenAtThisMsg.length - 5}
+                      </span>
+                    )}
+                  </button>
                 </div>
               )}
             </div>
@@ -3052,6 +3278,65 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
         </>
       )}
 
+      {/* Seen By Popup (Instagram-style tap-to-view names) */}
+      {seenByModalMsg && (() => {
+        const viewers = getSeenUsersForMessage(seenByModalMsg);
+        return (
+          <div
+            className="fixed inset-0 z-[99990] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-3 sm:p-4"
+            onClick={() => setSeenByModalMsg(null)}
+          >
+            <div
+              className="w-full max-w-xs bg-[#0a0a0a] border border-white/15 rounded-2xl shadow-2xl overflow-hidden animate-message-in"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
+                <div className="flex items-center gap-2">
+                  <Eye className="w-4 h-4 text-white" />
+                  <span className="text-xs font-semibold text-white">
+                    Seen by · {viewers.length}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSeenByModalMsg(null)}
+                  className="p-1 rounded-lg text-neutral-400 hover:text-white hover:bg-white/10 transition-colors"
+                  aria-label="Close seen by list"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="max-h-[280px] overflow-y-auto divide-y divide-white/5">
+                {viewers.length === 0 ? (
+                  <div className="px-4 py-6 text-center text-xs text-neutral-500">
+                    No one else has seen this yet
+                  </div>
+                ) : (
+                  viewers.map((v) => {
+                    const name = v.profile?.full_name || v.profile?.username || "Member";
+                    const handle = v.profile?.username;
+                    return (
+                      <div key={v.userId} className="flex items-center gap-3 px-4 py-2.5">
+                        <UserAvatar name={name} avatarUrl={v.profile?.avatar_url} size="sm" />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-medium text-white truncate">{name}</p>
+                          {handle && (
+                            <p className="text-[10px] text-neutral-500 truncate">@{handle}</p>
+                          )}
+                        </div>
+                        <span className="text-[10px] text-neutral-500 shrink-0 tabular-nums">
+                          {format(new Date(v.seenAt), "h:mm a")}
+                        </span>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Mobile Admin Portal — 1st signed-up user only */}
       {isAdmin && (
         <MobileAdminModal
@@ -3059,8 +3344,8 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
           onClose={() => setShowAdminPortal(false)}
           buttonRect={adminBtnRect}
           currentUserId={userId}
-          members={membersList}
-          onlineUserIds={onlineUserIds}
+          members={visibleMembers}
+          onlineUserIds={visibleOnlineUserIds}
           mutedUsers={mutedUsersSet}
           bannedUsers={bannedUsersSet}
           onMuteUser={handleMuteUser}
@@ -3109,7 +3394,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                   </span>
                 ) : (
                   <span className="truncate">
-                    {onlineUserIds.size} online · {Math.max(membersList.length, onlineUserIds.size)} members
+                    {visibleOnlineUserIds.size} online · {Math.max(visibleMembers.length, visibleOnlineUserIds.size)} members
                   </span>
                 )}
               </div>
@@ -3129,47 +3414,48 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                 <Users className="w-4 h-4 text-white" />
                 <div>
                   <p className="text-xs font-semibold text-white">Global Members</p>
-                  <p className="text-[10px] text-neutral-400">{onlineUserIds.size} online now</p>
+                  <p className="text-[10px] text-neutral-400">{visibleOnlineUserIds.size} online now</p>
                 </div>
               </div>
-              <RunCat state={typingUsers.length > 0 ? "running" : onlineUserIds.size > 1 ? "walking" : "sleeping"} size={32} className="shrink-0" />
+              <RunCat state={typingUsers.length > 0 ? "running" : visibleOnlineUserIds.size > 0 ? "walking" : "sleeping"} size={32} className="shrink-0" />
             </div>
 
             <div className="max-h-[260px] overflow-y-auto divide-y divide-white/5">
-              {membersList
-                .slice()
-                .sort((a, b) => Number(onlineUserIds.has(b.id)) - Number(onlineUserIds.has(a.id)))
-                .map((m) => {
-                  const isOn = onlineUserIds.has(m.id);
-                  return (
-                    <div key={m.id} className="flex items-center gap-2.5 px-3.5 py-2.5">
-                      <div className="relative shrink-0">
-                        <UserAvatar name={m.full_name} avatarUrl={m.avatar_url} size="sm" />
-                        <span
-                          className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[#0a0a0a] ${
-                            isOn ? "bg-white" : "bg-neutral-700"
-                          }`}
-                        />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-medium text-white truncate">
-                            {m.full_name}
-                            {m.id === userId ? " (You)" : ""}
-                          </span>
-                          {m.is_admin && (
-                            <span className="text-[9px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-white text-black shrink-0">
-                              Admin
-                            </span>
-                          )}
+              {visibleMembers.length === 0 ? (
+                <div className="px-4 py-5 text-center text-xs text-neutral-500">
+                  No members online yet
+                </div>
+              ) : (
+                visibleMembers
+                  .slice()
+                  .sort((a, b) => Number(visibleOnlineUserIds.has(b.id)) - Number(visibleOnlineUserIds.has(a.id)))
+                  .map((m) => {
+                    const isOn = visibleOnlineUserIds.has(m.id);
+                    return (
+                      <div key={m.id} className="flex items-center gap-2.5 px-3.5 py-2.5">
+                        <div className="relative shrink-0">
+                          <UserAvatar name={m.full_name} avatarUrl={m.avatar_url} size="sm" />
+                          <span
+                            className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[#0a0a0a] ${
+                              isOn ? "bg-white" : "bg-neutral-700"
+                            }`}
+                          />
                         </div>
-                        <p className="text-[10px] text-neutral-500 truncate">
-                          @{m.username} · {isOn ? "Online" : "Offline"}
-                        </p>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-medium text-white truncate">
+                              {m.full_name}
+                              {m.id === userId ? " (You)" : ""}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-neutral-500 truncate">
+                            @{m.username} · {isOn ? "Online" : "Offline"}
+                          </p>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })
+              )}
             </div>
           </div>
         </div>
@@ -3276,8 +3562,8 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
             <div className="flex-1 overflow-y-auto">
               <AdminPortal
                 currentUserId={userId}
-                members={membersList}
-                onlineUserIds={onlineUserIds}
+                members={visibleMembers}
+                onlineUserIds={visibleOnlineUserIds}
                 mutedUsers={mutedUsersSet}
                 bannedUsers={bannedUsersSet}
                 onMuteUser={handleMuteUser}

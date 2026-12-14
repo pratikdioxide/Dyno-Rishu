@@ -52,7 +52,7 @@ export const AdminPortal = ({
   const otherMembers = useMemo(() => {
     const q = memberQuery.trim().toLowerCase();
     return members
-      .filter((m) => m.id !== currentUserId)
+      .filter((m) => m.id !== currentUserId && !m.is_admin)
       .filter((m) =>
         !q ||
         m.username.toLowerCase().includes(q) ||

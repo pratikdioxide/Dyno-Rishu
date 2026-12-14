@@ -4,12 +4,13 @@ import { getInitials } from "./constants";
 interface UserAvatarProps {
   name?: string | null;
   avatarUrl?: string | null;
-  size?: "xs" | "sm" | "md" | "lg" | "xl";
+  size?: "xxs" | "xs" | "sm" | "md" | "lg" | "xl";
   className?: string;
   inverted?: boolean;
 }
 
 const SIZE_CLASSES: Record<NonNullable<UserAvatarProps["size"]>, string> = {
+  xxs: "w-4 h-4 text-[7px]",
   xs: "w-5 h-5 text-[9px]",
   sm: "w-7 h-7 text-[10px]",
   md: "w-9 h-9 text-xs",
