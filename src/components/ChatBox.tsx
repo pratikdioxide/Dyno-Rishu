@@ -202,6 +202,9 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   const [mediaViewer, setMediaViewer] = useState<{ url: string; type: string; msg?: Message; items?: Array<{ url: string; type: string; msg: Message }>; initialIndex?: number; viewOnce?: boolean } | null>(null);
   const [emojiPickerState, setEmojiPickerState] = useState<{ msgId: string; isMine: boolean; rect?: DOMRect } | null>(null);
   const [actionMenuState, setActionMenuState] = useState<{ msgId: string; isMine: boolean; rect?: DOMRect } | null>(null);
+  const [reactionsModalMsgId, setReactionsModalMsgId] = useState<string | null>(null);
+  const [reactionsModalTab, setReactionsModalTab] = useState<string>("all");
+  const reactingLockRef = useRef<Set<string>>(new Set());
   const [tapVisibleMsgId, setTapVisibleMsgId] = useState<string | null>(null);
   const tapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isRecording, setIsRecording] = useState(false);
@@ -819,10 +822,26 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     const channel = supabase.channel("nest-reactions-rt")
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "message_reactions" }, (payload) => {
         const newRxn = payload.new as Reaction;
-        setReactions((prev) => { if (prev.some((r) => r.id === newRxn.id)) return prev; return [...prev, newRxn]; });
+        setReactions((prev) => {
+          if (prev.some((r) => r.id === newRxn.id)) return prev;
+          // Enforce single reaction per user per message in local state
+          const filtered = prev.filter(
+            (r) => !(r.message_id === newRxn.message_id && r.user_id === newRxn.user_id)
+          );
+          return [...filtered, newRxn];
+        });
       })
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "message_reactions" }, (payload) => {
-        setReactions((prev) => prev.map((r) => r.id === (payload.new as Reaction).id ? (payload.new as Reaction) : r));
+        const updated = payload.new as Reaction;
+        setReactions((prev) => {
+          const withoutSameUser = prev.filter(
+            (r) => r.id === updated.id || !(r.message_id === updated.message_id && r.user_id === updated.user_id)
+          );
+          if (withoutSameUser.some((r) => r.id === updated.id)) {
+            return withoutSameUser.map((r) => (r.id === updated.id ? updated : r));
+          }
+          return [...withoutSameUser, updated];
+        });
       })
       .on("postgres_changes", { event: "DELETE", schema: "public", table: "message_reactions" }, (payload) => {
         setReactions((prev) => prev.filter((r) => r.id !== payload.old.id));
@@ -2377,27 +2396,90 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   };
 
   const handleReaction = async (msgId: string, emoji: string) => {
-    // Find any existing reaction by this user on this message (any emoji)
-    const existingAny = reactions.find((r) => r.message_id === msgId && r.user_id === userId);
-    const existingSame = existingAny?.emoji === emoji ? existingAny : null;
-    try {
-      if (existingSame) {
-        // Toggle off same emoji
-        const { error } = await supabase.from("message_reactions").delete().eq("id", existingSame.id);
-        if (!error) setReactions((prev) => prev.filter((r) => r.id !== existingSame.id));
-      } else if (existingAny) {
-        // Remove old emoji and add new one (single emoji per user)
-        await supabase.from("message_reactions").delete().eq("id", existingAny.id);
-        setReactions((prev) => prev.filter((r) => r.id !== existingAny.id));
-        const { data, error } = await supabase.from("message_reactions").insert({ message_id: msgId, user_id: userId, emoji }).select().single();
-        if (!error && data) setReactions((prev) => [...prev, data as unknown as Reaction]);
-      } else {
-        // No existing reaction — add new
-        const { data, error } = await supabase.from("message_reactions").insert({ message_id: msgId, user_id: userId, emoji }).select().single();
-        if (!error && data) setReactions((prev) => [...prev, data as unknown as Reaction]);
-      }
-    } catch { toast({ title: "Failed to react", variant: "destructive" }); }
+    if (reactingLockRef.current.has(msgId)) return;
+    reactingLockRef.current.add(msgId);
     setEmojiPickerState(null);
+
+    // Find ALL existing reactions by this user on this message
+    const myExisting = reactions.filter((r) => r.message_id === msgId && r.user_id === userId);
+    const sameEmojiOnly = myExisting.length === 1 && myExisting[0].emoji === emoji;
+
+    try {
+      if (sameEmojiOnly) {
+        // Toggle off same emoji
+        const { error } = await supabase
+          .from("message_reactions")
+          .delete()
+          .eq("message_id", msgId)
+          .eq("user_id", userId);
+        if (error) throw error;
+        setReactions((prev) =>
+          prev.filter((r) => !(r.message_id === msgId && r.user_id === userId))
+        );
+      } else if (myExisting.length === 1) {
+        // Atomically replace existing reaction with the new emoji
+        const existingRow = myExisting[0];
+        const { data, error } = await supabase
+          .from("message_reactions")
+          .update({ emoji })
+          .eq("id", existingRow.id)
+          .select()
+          .single();
+
+        if (!error && data) {
+          const updatedRxn = data as unknown as Reaction;
+          setReactions((prev) =>
+            prev
+              .filter((r) => r.id === updatedRxn.id || !(r.message_id === msgId && r.user_id === userId))
+              .map((r) => (r.id === updatedRxn.id ? updatedRxn : r))
+          );
+        } else {
+          // Fallback: clear all reactions by this user on this message and insert the new one
+          await supabase
+            .from("message_reactions")
+            .delete()
+            .eq("message_id", msgId)
+            .eq("user_id", userId);
+          const { data: inserted, error: insertErr } = await supabase
+            .from("message_reactions")
+            .insert({ message_id: msgId, user_id: userId, emoji })
+            .select()
+            .single();
+          if (insertErr) throw insertErr;
+          if (inserted) {
+            setReactions((prev) => [
+              ...prev.filter((r) => !(r.message_id === msgId && r.user_id === userId)),
+              inserted as unknown as Reaction,
+            ]);
+          }
+        }
+      } else {
+        // Clean up any legacy duplicate rows for this user on this message first
+        if (myExisting.length > 0) {
+          await supabase
+            .from("message_reactions")
+            .delete()
+            .eq("message_id", msgId)
+            .eq("user_id", userId);
+        }
+        const { data, error } = await supabase
+          .from("message_reactions")
+          .insert({ message_id: msgId, user_id: userId, emoji })
+          .select()
+          .single();
+        if (error) throw error;
+        if (data) {
+          setReactions((prev) => [
+            ...prev.filter((r) => !(r.message_id === msgId && r.user_id === userId)),
+            data as unknown as Reaction,
+          ]);
+        }
+      }
+    } catch {
+      toast({ title: "Failed to react", variant: "destructive" });
+    } finally {
+      reactingLockRef.current.delete(msgId);
+    }
   };
 
   const handleMsgTap = (msgId: string) => {
@@ -2572,7 +2654,16 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   );
 
   const formatRecordingTime = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-  const getReactionsForMsg = (msgId: string) => reactions.filter((r) => r.message_id === msgId);
+  const getReactionsForMsg = (msgId: string) => {
+    // Guarantee at most 1 reaction per user per message (keep the latest if historical duplicates exist)
+    const byUser = new Map<string, Reaction>();
+    for (const r of reactions) {
+      if (r.message_id === msgId) {
+        byUser.set(r.user_id, r);
+      }
+    }
+    return Array.from(byUser.values());
+  };
   const getGroupedReactions = (msgReactions: Reaction[]) => {
     const grouped: Record<string, { count: number; hasMyReaction: boolean; reactorNames: string[] }> = {};
     for (const r of msgReactions) {
@@ -2817,6 +2908,15 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                         getAnchorRect={() => actionMenuState!.rect ?? getBubbleAnchorRect(msg.id)}
                         isMine={isMine}
                         onClose={() => setActionMenuState(null)}
+                        onViewReactions={
+                          msgReactions.length > 0
+                            ? () => {
+                                setReactionsModalTab("all");
+                                setReactionsModalMsgId(msg.id);
+                              }
+                            : undefined
+                        }
+                        reactionCount={msgReactions.length}
                         onCopy={msg.content || msg.image_url ? () => copyMessage(msg) : undefined}
                         onEdit={isMine && msg.content && !isFullInvisible ? () => startEdit(msg) : undefined}
                         onEditHistory={msg.edited_at ? () => { setEditHistoryMsgId(msg.id); setEditHistoryContent(msg.content); setEditHistoryIsMine(isMine); setEditHistoryAnchorRect(getBubbleAnchorRect(msg.id)); } : undefined}
@@ -2826,7 +2926,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                     <div className="flex items-center gap-1">
                       {isMine && !isGame && !isCall && !isLeaderboard && (
                         <div className={`flex items-center gap-0.5 shrink-0 transition-all duration-150 origin-right ${tapVisibleMsgId === msg.id ? "opacity-100 scale-100" : "opacity-0 scale-90 group-hover:opacity-100 group-hover:scale-100"}`}>
-                          {(msg.content || msg.image_url || msg.edited_at) && (
+                          {(msg.content || msg.image_url || msg.edited_at || msgReactions.length > 0) && (
                             <button onClick={(e) => { e.stopPropagation(); const rect = (e.currentTarget as HTMLElement).getBoundingClientRect(); setActionMenuState(actionMenuState?.msgId === msg.id ? null : { msgId: msg.id, isMine: true, rect }); }} className="p-1.5 text-muted-foreground hover:text-foreground rounded-full hover:bg-muted/60 transition-colors" aria-label="More options"><IgDotsIcon className="w-4 h-4" /></button>
                           )}
                           <button onClick={(e) => { e.stopPropagation(); setReplyTo(msg); textareaRef.current?.focus(); setTapVisibleMsgId(null); }} className="p-1.5 text-muted-foreground hover:text-foreground rounded-full hover:bg-muted/60 transition-colors" aria-label="Reply"><Reply className="w-4 h-4" /></button>
@@ -3148,7 +3248,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                          <div className={`flex items-center gap-0.5 shrink-0 transition-all duration-150 origin-left ${tapVisibleMsgId === msg.id ? "opacity-100 scale-100" : "opacity-0 scale-90 group-hover:opacity-100 group-hover:scale-100"}`}>
                            <button onClick={(e) => { e.stopPropagation(); const rect = (e.currentTarget as HTMLElement).getBoundingClientRect(); setEmojiPickerState({ msgId: msg.id, isMine: false, rect }); }} className="p-1.5 text-muted-foreground hover:text-foreground rounded-full hover:bg-muted/60 transition-colors" aria-label="React"><IgSmileIcon className="w-4 h-4" /></button>
                            <button onClick={(e) => { e.stopPropagation(); setReplyTo(msg); textareaRef.current?.focus(); setTapVisibleMsgId(null); }} className="p-1.5 text-muted-foreground hover:text-foreground rounded-full hover:bg-muted/60 transition-colors" aria-label="Reply"><Reply className="w-4 h-4" /></button>
-                           {(msg.content || msg.image_url || msg.edited_at) && (
+                           {(msg.content || msg.image_url || msg.edited_at || msgReactions.length > 0) && (
                              <button onClick={(e) => { e.stopPropagation(); const rect = (e.currentTarget as HTMLElement).getBoundingClientRect(); setActionMenuState(actionMenuState?.msgId === msg.id ? null : { msgId: msg.id, isMine: false, rect }); }} className="p-1.5 text-muted-foreground hover:text-foreground rounded-full hover:bg-muted/60 transition-colors" aria-label="More options"><IgDotsIcon className="w-4 h-4" /></button>
                            )}
                          </div>
@@ -3159,16 +3259,23 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                         <TelegramIcon size={13} />
                       </span>
                     )}
-                    {Object.keys(groupedReactions).length > 0 && (
-                      <div className={`flex flex-wrap gap-1 mt-1 ${isMine ? "justify-end" : "justify-start"}`}>
-                        {Object.entries(groupedReactions).map(([emoji, { count, hasMyReaction, reactorNames }]) => (
-                          <ReactionBadge key={emoji} emoji={emoji} count={count} isMyReaction={hasMyReaction} reactorNames={reactorNames} onClick={() => handleReaction(msg.id, emoji)} />
-                        ))}
-                      </div>
-                    )}
                   </div>
                 </div>
               </div>
+              {Object.keys(groupedReactions).length > 0 && (
+                <div className={`flex flex-wrap gap-1 mt-1 ${isMine ? "justify-end" : "justify-start pl-9"}`}>
+                  {Object.entries(groupedReactions).map(([emoji, { count, hasMyReaction, reactorNames }]) => (
+                    <ReactionBadge
+                      key={emoji}
+                      emoji={emoji}
+                      count={count}
+                      isMyReaction={hasMyReaction}
+                      reactorNames={reactorNames}
+                      onClick={() => handleReaction(msg.id, emoji)}
+                    />
+                  ))}
+                </div>
+              )}
               {seenAtThisMsg.length > 0 && (
                 <div className="flex justify-end mt-1 mr-1 animate-message-in">
                   <button
@@ -3506,6 +3613,123 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
           </div>
         </>
       )}
+
+      {/* View Reactions Popup — shows who gave which reaction */}
+      {reactionsModalMsgId && (() => {
+        const msgRxns = getReactionsForMsg(reactionsModalMsgId);
+        const grouped = getGroupedReactions(msgRxns);
+        const emojiEntries = Object.entries(grouped);
+        const activeTab =
+          reactionsModalTab === "all" || grouped[reactionsModalTab]
+            ? reactionsModalTab
+            : "all";
+        const filteredRxns =
+          activeTab === "all"
+            ? msgRxns
+            : msgRxns.filter((r) => r.emoji === activeTab);
+
+        return (
+          <div
+            className="fixed inset-0 z-[99990] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-3 sm:p-4"
+            onClick={() => setReactionsModalMsgId(null)}
+          >
+            <div
+              className="w-full max-w-xs bg-[#0a0a0a] border border-white/15 rounded-2xl shadow-2xl overflow-hidden animate-message-in"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
+                <div className="flex items-center gap-2">
+                  <SmilePlus className="w-4 h-4 text-white" />
+                  <span className="text-xs font-semibold text-white">
+                    Reactions · {msgRxns.length}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReactionsModalMsgId(null)}
+                  className="p-1 rounded-lg text-neutral-400 hover:text-white hover:bg-white/10 transition-colors"
+                  aria-label="Close reactions list"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {emojiEntries.length > 1 && (
+                <div className="flex items-center gap-1 px-3 py-2 border-b border-white/10 overflow-x-auto">
+                  <button
+                    type="button"
+                    onClick={() => setReactionsModalTab("all")}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      activeTab === "all"
+                        ? "bg-white text-black"
+                        : "text-neutral-400 hover:text-white hover:bg-white/10"
+                    }`}
+                  >
+                    All {msgRxns.length}
+                  </button>
+                  {emojiEntries.map(([em, info]) => (
+                    <button
+                      key={em}
+                      type="button"
+                      onClick={() => setReactionsModalTab(em)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1 ${
+                        activeTab === em
+                          ? "bg-white text-black"
+                          : "text-neutral-300 hover:text-white hover:bg-white/10"
+                      }`}
+                    >
+                      <span>{em}</span>
+                      <span className="tabular-nums">{info.count}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="max-h-[280px] overflow-y-auto divide-y divide-white/5">
+                {filteredRxns.length === 0 ? (
+                  <div className="px-4 py-6 text-center text-xs text-neutral-500">
+                    No reactions yet
+                  </div>
+                ) : (
+                  filteredRxns.map((r) => {
+                    const reactorProfile = profilesMap[r.user_id] || (r.user_id === userId ? profile : undefined);
+                    const name = reactorProfile?.full_name || getProfileName(r.user_id);
+                    const handle = reactorProfile?.username;
+                    const isSelf = r.user_id === userId;
+                    return (
+                      <button
+                        type="button"
+                        key={r.id}
+                        onClick={() => {
+                          if (reactorProfile) {
+                            setReactionsModalMsgId(null);
+                            setProfileCardUser(reactorProfile);
+                          }
+                        }}
+                        className="w-full flex items-center gap-3 px-4 py-2.5 text-left hover:bg-white/5 transition-colors cursor-pointer"
+                      >
+                        <UserAvatar name={name} avatarUrl={reactorProfile?.avatar_url} size="sm" />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-medium text-white truncate">
+                            {name}
+                            {isSelf ? " (You)" : ""}
+                          </p>
+                          {handle && (
+                            <p className="text-[10px] text-neutral-500 truncate">@{handle}</p>
+                          )}
+                        </div>
+                        <span className="text-lg leading-none shrink-0" aria-label={`Reacted with ${r.emoji}`}>
+                          {r.emoji}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Seen By Popup (Instagram-style tap-to-view names) */}
       {seenByModalMsg && (() => {

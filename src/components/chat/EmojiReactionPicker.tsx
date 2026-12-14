@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback, forwardRef, useImperativeHandle } from "react";
 import Picker from "@emoji-mart/react";
 import data from "@emoji-mart/data";
-import { Pencil, History, Star } from "lucide-react";
+import { Pencil, History, Star, Smile } from "lucide-react";
 import { QUICK_EMOJIS } from "./constants";
 import type { ReplyPreview } from "./types";
 
@@ -133,13 +133,15 @@ interface MessageActionMenuProps {
   getAnchorRect: () => DOMRect | null;
   isMine: boolean;
   onClose: () => void;
+  onViewReactions?: () => void;
+  reactionCount?: number;
   onCopy?: () => void;
   onEdit?: () => void;
   onEditHistory?: () => void;
   createdAt?: string;
 }
 
-export const MessageActionMenu = ({ getAnchorRect, isMine, onClose, onCopy, onEdit, onEditHistory, createdAt }: MessageActionMenuProps) => {
+export const MessageActionMenu = ({ getAnchorRect, isMine, onClose, onViewReactions, reactionCount, onCopy, onEdit, onEditHistory, createdAt }: MessageActionMenuProps) => {
   const [visible, setVisible] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number; openAbove?: boolean }>({ top: 0, left: 0 });
 
@@ -147,8 +149,8 @@ export const MessageActionMenu = ({ getAnchorRect, isMine, onClose, onCopy, onEd
     const r = getAnchorRect();
     if (!r) { onClose(); return; }
 
-    const menuW = 160;
-    const items = [onCopy, onEdit, onEditHistory].filter(Boolean).length;
+    const menuW = 180;
+    const items = [onViewReactions, onCopy, onEdit, onEditHistory].filter(Boolean).length;
     const menuH = 44 * items + (createdAt ? 56 : 0) + 8;
     const viewH = window.innerHeight;
     const viewW = window.innerWidth;
@@ -212,6 +214,13 @@ export const MessageActionMenu = ({ getAnchorRect, isMine, onClose, onCopy, onEd
               {new Date(createdAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}
             </p>
           </div>
+        )}
+        {onViewReactions && (
+          <Item
+            icon={<Smile className="w-4 h-4" />}
+            label={reactionCount && reactionCount > 0 ? `View reactions (${reactionCount})` : "View reactions"}
+            onClick={onViewReactions}
+          />
         )}
         {onCopy && <Item icon={<svg viewBox="0 0 24 24" className="w-4 h-4 fill-current"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>} label="Copy" onClick={onCopy} />}
         {onEdit && <Item icon={<Pencil className="w-4 h-4" />} label="Edit" onClick={onEdit} />}
