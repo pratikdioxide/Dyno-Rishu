@@ -19,8 +19,9 @@
 ## 1. Supabase Setup
 
 1. Create a new project at [supabase.com](https://supabase.com).
-2. Open the **SQL Editor** in your Supabase Dashboard and run the base schema (`supabase/schema.sql`) followed by the multi-user migration:
+2. Open the **SQL Editor** in your Supabase Dashboard and run the base schema (`supabase/schema.sql`) followed by these migrations:
    - `supabase/migrations/20260815000000_dyno_multiuser.sql`
+   - `supabase/migrations/20260816000000_keepalive_pings.sql` (for UptimeRobot Supabase keep-alive with top-10 retention)
    
    This migration creates:
    - `public.profiles` with an atomic advisory-lock trigger so **only the 1st signed-up user** receives `is_admin = true` (and prevents any client from elevating `is_admin`).
@@ -118,6 +119,7 @@ Dyno is pre-configured in `vercel.json` for zero-config full serverless deployme
 | `VITE_GIPHY_API_KEY` | Optional | Client | Enables GIF & Sticker search in the emoji picker |
 | `GROQ_API_KEY` / `OPENAI_API_KEY` | Optional | Server only | Enables `@ai` replies in `/api/ai-reply` |
 | `HF_API_KEY` | Optional | Server only | Enables `@ai-image` generation in `/api/ai-image` |
+| `PING_SECRET` | Optional | Server only | Optional token required on `/api/ping?token=...` for UptimeRobot |
 
 4. Click **Deploy**. Your Dyno instance will be live globally on Vercel's serverless infrastructure.
 
@@ -137,3 +139,20 @@ npm run dev
 ```
 
 Open `http://localhost:3000`, create the first account (which automatically becomes the sole Admin), and start chatting.
+
+---
+
+## 5. Keep Supabase Alive with UptimeRobot (`/api/ping`)
+
+Supabase free-tier projects pause after 7 days of database inactivity. Dyno includes a dedicated serverless endpoint (`/api/ping`) backed by `public.keepalive_pings` that records each ping and **automatically deletes older rows so only the 10 most recent pings stay in the table**.
+
+### Setup Steps
+1. Run `supabase/migrations/20260816000000_keepalive_pings.sql` in your Supabase SQL Editor.
+2. Go to [uptimerobot.com](https://uptimerobot.com) -> **Add New Monitor**:
+   - **Monitor Type:** `HTTP(s)`
+   - **Friendly Name:** `Dyno Supabase Keep-Alive`
+   - **URL:**
+     - Default: `https://YOUR-VERCEL-DOMAIN.vercel.app/api/ping`
+     - With optional `PING_SECRET` set on Vercel: `https://YOUR-VERCEL-DOMAIN.vercel.app/api/ping?token=YOUR_PING_SECRET`
+   - **Monitoring Interval:** `5 minutes` (or up to `24 hours`)
+3. Save the monitor. Each ping writes 1 row into `keepalive_pings`, fires the database trim trigger to keep strictly the newest 10 rows, and returns `200 OK` with `{ "ok": true, "status": "alive", "rows_kept": ... }`.

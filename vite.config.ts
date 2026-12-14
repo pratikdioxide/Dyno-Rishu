@@ -55,6 +55,7 @@ function makeApiGetMiddleware(route: string, modulePath: string): Plugin {
           const fakeRes = {
             status(code: number) { res.statusCode = code; return this; },
             setHeader(k: string, v: string) { res.setHeader(k, v); return this; },
+            end(body?: string) { res.end(body); },
             json(payload: unknown) {
               res.setHeader("Content-Type", "application/json");
               res.end(JSON.stringify(payload));
@@ -79,6 +80,7 @@ export default defineConfig({
     makeApiDevMiddleware("/api/ai-image", path.resolve(import.meta.dirname, "api/ai-image.ts")),
     makeApiDevMiddleware("/api/discord-backup", path.resolve(import.meta.dirname, "api/discord-backup.ts")),
     makeApiGetMiddleware("/api/pinterest-preview", path.resolve(import.meta.dirname, "api/pinterest-preview.ts")),
+    makeApiGetMiddleware("/api/ping", path.resolve(import.meta.dirname, "api/ping.ts")),
   ],
   resolve: {
     alias: {
