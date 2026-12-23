@@ -33,7 +33,19 @@ const NAV_ITEMS: { id: SettingsSection; label: string }[] = [
 
 const Settings = () => {
   const navigate = useNavigate();
-  const { user, profile, setProfile, loading, isBanned, banInfo, handleLogout } = useAuth();
+  const {
+    user,
+    profile,
+    setProfile,
+    loading,
+    isBanned,
+    banInfo,
+    isMainAdmin,
+    isSecondAdmin,
+    handleLogout,
+  } = useAuth();
+  const roleShortLabel = isMainAdmin ? "Admin" : isSecondAdmin ? "Co-Admin" : "Member";
+  const roleFullLabel = isMainAdmin ? "Founder (Admin)" : isSecondAdmin ? "Co-Admin" : "Member";
 
   const [activeSection, setActiveSection] = useState<SettingsSection>("profile");
   const [fullName, setFullName] = useState(profile?.full_name || "");
@@ -476,7 +488,7 @@ const Settings = () => {
               <p className="text-xs text-neutral-400 truncate mt-0.5">
                 @{profile.username}
                 <span className="mx-1.5 text-neutral-600" aria-hidden="true">·</span>
-                <span>{profile.is_admin ? "Admin" : "Member"}</span>
+                <span>{roleShortLabel}</span>
               </p>
             </div>
           </div>
@@ -501,7 +513,7 @@ const Settings = () => {
         </div>
 
         <div className="pt-4 border-t border-white/10 text-xs text-neutral-500 space-y-1">
-          <p>Role: {profile.is_admin ? "Founder (Admin)" : "Member"}</p>
+          <p>Role: {roleFullLabel}</p>
         </div>
       </aside>
 
@@ -570,7 +582,7 @@ const Settings = () => {
                   <p className="text-xs text-neutral-400 mt-0.5">
                     @{profile.username}
                     <span className="mx-1.5 text-neutral-600" aria-hidden="true">·</span>
-                    <span>{profile.is_admin ? "Founder (Admin)" : "Member"}</span>
+                    <span>{roleFullLabel}</span>
                   </p>
                   <div className="flex items-center gap-2.5 mt-3.5 flex-wrap">
                     <button
@@ -900,7 +912,7 @@ const Settings = () => {
               <div>
                 <h2 className="text-sm font-semibold text-white">Session</h2>
                 <p className="text-xs text-neutral-400 mt-0.5">
-                  Signed in as {profile.email} · {profile.is_admin ? "Founder (Admin)" : "Member"}
+                  Signed in as {profile.email} · {roleFullLabel}
                 </p>
               </div>
               <button

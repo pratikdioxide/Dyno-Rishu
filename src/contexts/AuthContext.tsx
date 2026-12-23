@@ -41,6 +41,12 @@ interface AuthContextValue {
   loading: boolean;
   isBanned: boolean;
   banInfo: BanInfo;
+  isMainAdmin: boolean;
+  isSecondAdmin: boolean;
+  isAdmin: boolean;
+  secondAdminUsernames: Set<string>;
+  applySecondAdminChange: (username: string, enabled: boolean) => void;
+  refreshAdminRoles: () => Promise<void>;
   handleLogout: () => Promise<void>;
   handleBanned: (info: BanInfo) => void;
 }
@@ -54,6 +60,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [profileLoading, setProfileLoading] = useState(false);
   const [isBanned, setIsBanned] = useState(false);
   const [banInfo, setBanInfo] = useState<BanInfo>({});
+  const [secondAdminUsernames, setSecondAdminUsernames] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     const {
@@ -182,6 +189,56 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     };
   }, [user]);
 
+  const refreshAdminRoles = useCallback(async () => {
+    try {
+      const { data } = await supabase.from("admin_roles").select("user_name");
+      if (data && Array.isArray(data)) {
+        const next = new Set<string>();
+        for (const r of data as Array<{ user_name?: string }>) {
+          if (r?.user_name) next.add(r.user_name.toLowerCase());
+        }
+        setSecondAdminUsernames(next);
+      }
+    } catch {
+      /* ignore if table isn't readable yet */
+    }
+  }, []);
+
+  const applySecondAdminChange = useCallback((username: string, enabled: boolean) => {
+    const key = username.trim().toLowerCase();
+    if (!key) return;
+    setSecondAdminUsernames((prev) => {
+      const next = new Set(prev);
+      if (enabled) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!user) {
+      setSecondAdminUsernames(new Set());
+      return;
+    }
+
+    refreshAdminRoles();
+
+    const rolesChannel = supabase
+      .channel("dyno-admin-roles-rt")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "admin_roles" },
+        () => {
+          void refreshAdminRoles();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(rolesChannel);
+    };
+  }, [user, refreshAdminRoles]);
+
   useEffect(() => {
     if (!profile) return;
     if (profile.is_admin) {
@@ -247,9 +304,20 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       .channel("dyno-moderation-rt")
       .on("broadcast", { event: "moderation" }, (payload) => {
         const evt = payload.payload as
-          | { action?: string; targetUsername?: string; targetUserId?: string; reason?: string; actor?: string }
+          | {
+              action?: string;
+              targetUsername?: string;
+              targetUserId?: string;
+              reason?: string;
+              actor?: string;
+              isSecondAdmin?: boolean;
+            }
           | undefined;
         if (!evt) return;
+        if (evt.action === "role_updated" && evt.targetUsername && typeof evt.isSecondAdmin === "boolean") {
+          applySecondAdminChange(evt.targetUsername, evt.isSecondAdmin);
+          return;
+        }
         const isMe =
           (evt.targetUserId && evt.targetUserId.toLowerCase() === profile.id.toLowerCase()) ||
           (evt.targetUsername && matchKeys.has(evt.targetUsername.toLowerCase()));
@@ -271,7 +339,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       supabase.removeChannel(channel);
       supabase.removeChannel(modChannel);
     };
-  }, [profile]);
+  }, [profile, applySecondAdminChange]);
 
   const handleLogout = useCallback(async () => {
     Object.keys(sessionStorage)
@@ -280,6 +348,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     await supabase.auth.signOut();
     setUser(null);
     setProfileState(null);
+    setSecondAdminUsernames(new Set());
     setIsBanned(false);
   }, []);
 
@@ -292,6 +361,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setProfileState(next);
   }, []);
 
+  const isMainAdmin = Boolean(profile?.is_admin);
+  const isSecondAdmin =
+    Boolean(profile) &&
+    !isMainAdmin &&
+    secondAdminUsernames.has((profile?.username || "").toLowerCase());
+  const isAdmin = isMainAdmin || isSecondAdmin;
+
   const loading = authLoading || (Boolean(user) && profileLoading && !profile);
 
   return (
@@ -303,6 +379,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         loading,
         isBanned,
         banInfo,
+        isMainAdmin,
+        isSecondAdmin,
+        isAdmin,
+        secondAdminUsernames,
+        applySecondAdminChange,
+        refreshAdminRoles,
         handleLogout,
         handleBanned,
       }}

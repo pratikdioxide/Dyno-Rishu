@@ -16,8 +16,9 @@ import {
   Send, Paperclip, LogOut, X, Reply, Check, Play, Volume2,
   Mic, Square, Trash2, Shield, VolumeX,
   LayoutDashboard, History, Video, Users, Settings,
-  Eye, EyeOff, SmilePlus, Sparkles,
+  Eye, EyeOff, SmilePlus, Sparkles, KeyRound,
 } from "lucide-react";
+import { useAuth } from "@/contexts/AuthContext";
 
 // ─── Chat sub-modules ──────────────────────────────────────────────────────────
 import type {
@@ -50,6 +51,7 @@ import {
 } from "./chat/LocalGameComponents";
 import { AdminPortal } from "./chat/AdminPortal";
 import { MobileAdminModal } from "./chat/MobileAdminModal";
+import { AdminPasswordModal } from "./chat/AdminPasswordModal";
 import { MediaGroup } from "./chat/MediaGroup";
 import { UnreadDivider } from "./chat/UnreadDivider";
 import { SpoilerImage } from "./chat/SpoilerImage";
@@ -79,8 +81,12 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   const userId = profile.id;
   const userDisplayName = profile.username;
   const userFullName = profile.full_name || profile.username;
-  // Admin panel is shown ONLY to the 1st signed-up user (profiles.is_admin === true)
-  const isAdmin = !!profile.is_admin;
+  const {
+    isMainAdmin,
+    isAdmin,
+    secondAdminUsernames,
+    applySecondAdminChange,
+  } = useAuth();
 
   const [profilesMap, setProfilesMap] = useState<Record<string, UserProfile>>({
     [profile.id]: profile,
@@ -93,7 +99,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     [membersList]
   );
   const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(
-    () => new Set(isAdmin ? [] : [profile.id])
+    () => new Set(isMainAdmin ? [] : [profile.id])
   );
   const visibleOnlineUserIds = useMemo(() => {
     const next = new Set<string>();
@@ -115,6 +121,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   const [seenByModalMsg, setSeenByModalMsg] = useState<Message | null>(null);
   const [lastActiveMap, setLastActiveMap] = useState<Record<string, string>>({});
   const [profileCardUser, setProfileCardUser] = useState<UserProfile | null>(null);
+  const [passwordResetTarget, setPasswordResetTarget] = useState<UserProfile | null>(null);
   const lastReportedSeenMsgIdRef = useRef<string | null>(null);
   const messagesChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const moderationChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
@@ -424,7 +431,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
 
   // Persist own presence heartbeat in user_presence (skipped for ghost main admin)
   useEffect(() => {
-    if (isAdmin) {
+    if (isMainAdmin) {
       // Ensure no stale online row remains for the main admin
       supabase.from("user_presence").delete().eq("user_name", userDisplayName).then();
       return;
@@ -466,7 +473,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
         { onConflict: "user_name" }
       );
     };
-  }, [userId, userDisplayName, userFullName, isAdmin]);
+  }, [userId, userDisplayName, userFullName, isMainAdmin]);
 
   // Multi-user realtime presence & typing indicator (main admin observes silently as a ghost)
   useEffect(() => {
@@ -477,7 +484,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
 
     const syncState = () => {
       const state = presenceChannel.presenceState();
-      const online = new Set<string>(isAdmin ? [] : [userId]);
+      const online = new Set<string>(isMainAdmin ? [] : [userId]);
       const typing: Array<{ id: string; name: string }> = [];
 
       Object.entries(state).forEach(([key, entries]) => {
@@ -541,7 +548,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
       .subscribe(async (status) => {
         if (status === "SUBSCRIBED") {
           presenceSubscribedRef.current = true;
-          if (!isAdmin) {
+          if (!isMainAdmin) {
             await presenceChannel.track({
               user_id: userId,
               username: userDisplayName,
@@ -556,7 +563,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     const handleVisibility = () => {
       if (document.hidden) {
         isTypingRef.current = false;
-        if (!isAdmin && presenceSubscribedRef.current && presenceChannelRef.current) {
+        if (!isMainAdmin && presenceSubscribedRef.current && presenceChannelRef.current) {
           presenceChannelRef.current.track({
             user_id: userId,
             username: userDisplayName,
@@ -576,16 +583,16 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     return () => {
       presenceSubscribedRef.current = false;
       document.removeEventListener("visibilitychange", handleVisibility);
-      if (!isAdmin) {
+      if (!isMainAdmin) {
         presenceChannel.untrack();
       }
       supabase.removeChannel(presenceChannel);
     };
-  }, [userId, userDisplayName, userFullName, isAdmin]);
+  }, [userId, userDisplayName, userFullName, isMainAdmin]);
 
   const broadcastTyping = useCallback(
     (isTyping: boolean) => {
-      if (isAdmin) return;
+      if (isMainAdmin) return;
       if (isTypingRef.current === isTyping) return;
       isTypingRef.current = isTyping;
       if (!presenceSubscribedRef.current || !presenceChannelRef.current) return;
@@ -597,7 +604,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
         typing: isTyping,
       });
     },
-    [userId, userDisplayName, userFullName, isAdmin]
+    [userId, userDisplayName, userFullName, isMainAdmin]
   );
 
   useEffect(() => {
@@ -710,7 +717,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
 
   useEffect(() => {
     // Ghost mode: main admin never triggers "seen" read receipts on others' messages
-    if (!tabFocused || isAdmin) return;
+    if (!tabFocused || isMainAdmin) return;
     const unseenFromOther = messages.filter((m) => m.sender_id !== userId && !m.seen_at && !lastSeenIdsRef.current.has(m.id));
     if (unseenFromOther.length > 0) {
       const ids = unseenFromOther.map((m) => m.id);
@@ -748,7 +755,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
         payload: receipt,
       });
     }
-  }, [messages, tabFocused, userId, isAdmin]);
+  }, [messages, tabFocused, userId, isMainAdmin]);
 
   // Realtime subscription for per-user read receipts table
   useEffect(() => {
@@ -919,7 +926,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
           else next.delete(key);
           return next;
         });
-        if (!isAdmin && key === userDisplayName.toLowerCase() && row.is_banned) {
+        if (!isMainAdmin && key === userDisplayName.toLowerCase() && row.is_banned) {
           onBanned?.({ reason: row.reason, banned_by: row.banned_by });
         }
       })
@@ -929,12 +936,23 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
       .channel("dyno-moderation-rt", { config: { broadcast: { self: false } } })
       .on("broadcast", { event: "moderation" }, (payload) => {
         const evt = payload.payload as
-          | { action?: string; targetUsername?: string; targetUserId?: string; reason?: string; actor?: string }
+          | {
+              action?: string;
+              targetUsername?: string;
+              targetUserId?: string;
+              reason?: string;
+              actor?: string;
+              isSecondAdmin?: boolean;
+            }
           | undefined;
         if (!evt?.action || !evt.targetUsername) return;
         const key = evt.targetUsername.toLowerCase();
+        if (evt.action === "role_updated" && typeof evt.isSecondAdmin === "boolean") {
+          applySecondAdminChange(key, evt.isSecondAdmin);
+          return;
+        }
         const isMe =
-          !isAdmin &&
+          !isMainAdmin &&
           (key === userDisplayName.toLowerCase() ||
             (evt.targetUserId && evt.targetUserId === userId));
 
@@ -968,7 +986,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
       supabase.removeChannel(banChannel);
       supabase.removeChannel(modChannel);
     };
-  }, [userDisplayName, userId, isAdmin, onBanned]);
+  }, [userDisplayName, userId, isMainAdmin, onBanned, applySecondAdminChange]);
 
   // useEffect to fetch missing game sessions (avoid side effects in render)
   useEffect(() => {
@@ -1331,16 +1349,18 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
       membersList.find(
         (m) =>
           m.id !== userId &&
+          !m.is_admin &&
           (m.username.toLowerCase() === clean || m.full_name.toLowerCase() === clean)
       ) || null
     );
   };
 
   const broadcastModeration = (payload: {
-    action: "mute" | "unmute" | "ban" | "unban";
+    action: "mute" | "unmute" | "ban" | "unban" | "role_updated";
     targetUsername: string;
     targetUserId: string;
     reason?: string;
+    isSecondAdmin?: boolean;
   }) => {
     moderationChannelRef.current?.send({
       type: "broadcast",
@@ -1412,8 +1432,9 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   };
 
   const handleMuteUser = async (target: UserProfile) => {
-    if (!isAdmin || target.id === userId || target.is_admin) return;
     const key = target.username.toLowerCase();
+    if (!isAdmin || target.id === userId || target.is_admin) return;
+    if (!isMainAdmin && secondAdminUsernames.has(key)) return;
     try {
       await upsertMuteRecord(key, true);
       setMutedUsersSet((prev) => new Set([...prev, key]));
@@ -1429,8 +1450,9 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   };
 
   const handleUnmuteUser = async (target: UserProfile) => {
-    if (!isAdmin) return;
     const key = target.username.toLowerCase();
+    if (!isAdmin || target.is_admin) return;
+    if (!isMainAdmin && secondAdminUsernames.has(key)) return;
     try {
       await upsertMuteRecord(key, false);
       setMutedUsersSet((prev) => {
@@ -1450,8 +1472,9 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   };
 
   const handleBanUser = async (target: UserProfile, reason = "Banned by admin") => {
-    if (!isAdmin || target.id === userId || target.is_admin) return;
     const key = target.username.toLowerCase();
+    if (!isAdmin || target.id === userId || target.is_admin) return;
+    if (!isMainAdmin && secondAdminUsernames.has(key)) return;
     try {
       await upsertBanRecord(key, true, reason);
       setBannedUsersSet((prev) => new Set([...prev, key]));
@@ -1467,8 +1490,9 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   };
 
   const handleUnbanUser = async (target: UserProfile) => {
-    if (!isAdmin) return;
     const key = target.username.toLowerCase();
+    if (!isAdmin || target.is_admin) return;
+    if (!isMainAdmin && secondAdminUsernames.has(key)) return;
     try {
       await upsertBanRecord(key, false);
       setBannedUsersSet((prev) => {
@@ -1481,6 +1505,73 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     } catch (err: unknown) {
       toast({
         title: "Failed to unban member",
+        description: err instanceof Error ? err.message : "Database permission error",
+        variant: "destructive",
+      });
+    }
+  };
+
+  const handleToggleSecondAdmin = async (target: UserProfile, makeAdmin: boolean) => {
+    if (!isMainAdmin || target.id === userId || target.is_admin) return;
+    const key = target.username.toLowerCase();
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = sessionData.session?.access_token;
+      let handledByServer = false;
+
+      if (accessToken) {
+        const res = await fetch("/api/admin-role", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({ targetUserId: target.id, makeAdmin }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          fallback?: boolean;
+          error?: string;
+        };
+        if (res.ok && data.ok) {
+          handledByServer = true;
+        } else if (!data.fallback) {
+          throw new Error(data.error || "Could not update admin role.");
+        }
+      }
+
+      if (!handledByServer) {
+        if (makeAdmin) {
+          await supabase.from("admin_roles").delete().ilike("user_name", key);
+          const { error: insErr } = await supabase.from("admin_roles").insert({
+            user_name: key,
+            granted_by: userDisplayName.toLowerCase(),
+          });
+          if (insErr) throw insErr;
+        } else {
+          const { error: delErr } = await supabase
+            .from("admin_roles")
+            .delete()
+            .ilike("user_name", key);
+          if (delErr) throw delErr;
+        }
+      }
+
+      applySecondAdminChange(key, makeAdmin);
+      broadcastModeration({
+        action: "role_updated",
+        targetUsername: key,
+        targetUserId: target.id,
+        isSecondAdmin: makeAdmin,
+      });
+      toast({
+        title: makeAdmin
+          ? `${target.full_name} is now a Co-Admin`
+          : `${target.full_name} is now a regular Member`,
+      });
+    } catch (err: unknown) {
+      toast({
+        title: makeAdmin ? "Failed to promote member" : "Failed to demote Co-Admin",
         description: err instanceof Error ? err.message : "Database permission error",
         variant: "destructive",
       });
@@ -2648,9 +2739,10 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   const openProfileCardById = useCallback(
     (senderId: string) => {
       const p = profilesMap[senderId];
-      if (p) setProfileCardUser(p);
+      if (!p || (p.is_admin && !isMainAdmin)) return;
+      setProfileCardUser(p);
     },
-    [profilesMap]
+    [profilesMap, isMainAdmin]
   );
 
   const formatRecordingTime = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -3800,12 +3892,17 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
         );
       })()}
 
-      {/* User Profile Card Popup — shows DP, full name, @username, and Last Active */}
+      {/* User Profile Card Popup — shows DP, full name, @username, role badge, Last Active, and admin controls */}
       {profileCardUser && (() => {
         const isTargetGhost = !!profileCardUser.is_admin;
+        if (isTargetGhost && !isMainAdmin) return null;
+        const targetKey = profileCardUser.username.toLowerCase();
+        const isTargetSecondAdmin = !isTargetGhost && secondAdminUsernames.has(targetKey);
         const isTargetOnline = !isTargetGhost && visibleOnlineUserIds.has(profileCardUser.id);
         const lastActiveIso = getLastActiveForProfile(profileCardUser);
         const lastActiveText = formatLastActive(lastActiveIso);
+        const canOpenPasswordReset = isAdmin && !isTargetGhost && profileCardUser.id !== userId;
+        const canToggleRole = isMainAdmin && !isTargetGhost && profileCardUser.id !== userId;
         return (
           <div
             className="fixed inset-0 z-[99995] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
@@ -3841,9 +3938,16 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                   )}
                 </div>
 
-                <h3 className="text-base font-semibold text-white mt-4 truncate max-w-full">
-                  {profileCardUser.full_name}
-                </h3>
+                <div className="flex items-center justify-center gap-1.5 mt-4 max-w-full">
+                  <h3 className="text-base font-semibold text-white truncate">
+                    {profileCardUser.full_name}
+                  </h3>
+                  {isTargetSecondAdmin && (
+                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-white/10 border border-white/20 text-[9px] font-semibold uppercase tracking-wider text-white shrink-0">
+                      <Shield className="w-2.5 h-2.5" /> Admin
+                    </span>
+                  )}
+                </div>
                 <p className="text-xs text-neutral-400 mt-0.5 truncate max-w-full">
                   @{profileCardUser.username}
                 </p>
@@ -3864,19 +3968,72 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                     </span>
                   </div>
                 )}
+
+                {(canToggleRole || canOpenPasswordReset) && (
+                  <div className={`mt-4 pt-3.5 border-t border-white/10 w-full grid gap-2 ${canToggleRole && canOpenPasswordReset ? "grid-cols-2" : "grid-cols-1"}`}>
+                    {canToggleRole && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = profileCardUser;
+                          void handleToggleSecondAdmin(target, !isTargetSecondAdmin);
+                        }}
+                        className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-[11px] font-medium transition-colors border ${
+                          isTargetSecondAdmin
+                            ? "bg-white text-black border-white hover:bg-neutral-200 font-semibold"
+                            : "bg-white/5 hover:bg-white/10 text-white border-white/15"
+                        }`}
+                      >
+                        <Shield className="w-3.5 h-3.5" />
+                        {isTargetSecondAdmin ? "Demote" : "Make Admin"}
+                      </button>
+                    )}
+                    {canOpenPasswordReset && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = profileCardUser;
+                          setProfileCardUser(null);
+                          setPasswordResetTarget(target);
+                        }}
+                        className="flex items-center justify-center gap-1.5 py-2 rounded-xl text-[11px] font-medium bg-white/5 hover:bg-white/10 text-white border border-white/15 transition-colors"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" /> Password
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           </div>
         );
       })()}
 
-      {/* Mobile Admin Portal — 1st signed-up user only */}
+      {/* Admin Password Reset Modal — Main Admin & Second Admins only (no current password needed) */}
+      {isAdmin && (
+        <AdminPasswordModal
+          target={passwordResetTarget}
+          isTargetSecondAdmin={
+            passwordResetTarget
+              ? secondAdminUsernames.has(passwordResetTarget.username.toLowerCase())
+              : false
+          }
+          onClose={() => setPasswordResetTarget(null)}
+          onSuccess={(target) => {
+            toast({ title: `Password updated for @${target.username}` });
+          }}
+        />
+      )}
+
+      {/* Mobile Admin Portal — Main Admin & Second Admins */}
       {isAdmin && (
         <MobileAdminModal
           open={showAdminPortal}
           onClose={() => setShowAdminPortal(false)}
           buttonRect={adminBtnRect}
           currentUserId={userId}
+          isMainAdmin={isMainAdmin}
+          secondAdminUsernames={secondAdminUsernames}
           members={visibleMembers}
           onlineUserIds={visibleOnlineUserIds}
           lastActiveMap={lastActiveMap}
@@ -3890,6 +4047,11 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
           onUnmuteUser={handleUnmuteUser}
           onBanUser={(t) => handleBanUser(t)}
           onUnbanUser={handleUnbanUser}
+          onToggleSecondAdmin={isMainAdmin ? handleToggleSecondAdmin : undefined}
+          onResetPassword={(member) => {
+            setShowAdminPortal(false);
+            setPasswordResetTarget(member);
+          }}
           onClear={handleClear}
           onClearImages={handleClearImages}
           onClearVideos={handleClearVideos}
@@ -4023,6 +4185,11 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                                   {m.full_name}
                                   {m.id === userId ? " (You)" : ""}
                                 </span>
+                                {secondAdminUsernames.has(m.username.toLowerCase()) && (
+                                  <span className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-white/10 border border-white/20 text-[8px] font-semibold uppercase tracking-wider text-white shrink-0 leading-none">
+                                    <Shield className="w-2 h-2" /> Admin
+                                  </span>
+                                )}
                               </div>
                               <p className="text-[10px] text-neutral-500 truncate">
                                 @{m.username} · Online
@@ -4069,6 +4236,11 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                                     {m.full_name}
                                     {m.id === userId ? " (You)" : ""}
                                   </span>
+                                  {secondAdminUsernames.has(m.username.toLowerCase()) && (
+                                    <span className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-white/10 border border-white/20 text-[8px] font-semibold uppercase tracking-wider text-white shrink-0 leading-none">
+                                      <Shield className="w-2 h-2" /> Admin
+                                    </span>
+                                  )}
                                 </div>
                                 <p className="text-[10px] text-neutral-500 truncate">
                                   @{m.username} · {lastActiveTxt ? `Active ${lastActiveTxt}` : "Offline"}
@@ -4181,13 +4353,15 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                   Admin Panel
                 </span>
                 <span className="text-[10px] text-neutral-500 block leading-tight">
-                  Founder Controls
+                  {isMainAdmin ? "Founder Controls" : "Co-Admin Controls"}
                 </span>
               </div>
             </div>
             <div className="flex-1 overflow-y-auto">
               <AdminPortal
                 currentUserId={userId}
+                isMainAdmin={isMainAdmin}
+                secondAdminUsernames={secondAdminUsernames}
                 members={visibleMembers}
                 onlineUserIds={visibleOnlineUserIds}
                 lastActiveMap={lastActiveMap}
@@ -4198,6 +4372,8 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                 onUnmuteUser={handleUnmuteUser}
                 onBanUser={(t) => handleBanUser(t)}
                 onUnbanUser={handleUnbanUser}
+                onToggleSecondAdmin={isMainAdmin ? handleToggleSecondAdmin : undefined}
+                onResetPassword={(member) => setPasswordResetTarget(member)}
                 onClear={handleClear}
                 onClearImages={handleClearImages}
                 onClearVideos={handleClearVideos}

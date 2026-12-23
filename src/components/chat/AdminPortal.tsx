@@ -1,9 +1,9 @@
 import { useState, useMemo } from "react";
 import {
-  VolumeX, Volume2 as VolumeOn, ShieldOff, ShieldCheck,
+  VolumeX, Volume2 as VolumeOn, ShieldOff, ShieldCheck, Shield,
   Trash2, MessageSquareOff, Image, Film, Layers,
   Gamepad2, File as FileIcon, Database, Sparkles,
-  Users, Search,
+  Users, Search, KeyRound,
 } from "lucide-react";
 import { StorageIndicator } from "./MediaComponents";
 import { UserAvatar } from "./UserAvatar";
@@ -11,6 +11,8 @@ import type { UserProfile } from "./types";
 
 export interface AdminPortalProps {
   currentUserId: string;
+  isMainAdmin: boolean;
+  secondAdminUsernames: Set<string>;
   members: UserProfile[];
   onlineUserIds: Set<string>;
   lastActiveMap?: Record<string, string>;
@@ -21,6 +23,8 @@ export interface AdminPortalProps {
   onUnmuteUser: (target: UserProfile) => void;
   onBanUser: (target: UserProfile) => void;
   onUnbanUser: (target: UserProfile) => void;
+  onToggleSecondAdmin?: (target: UserProfile, makeAdmin: boolean) => void;
+  onResetPassword?: (target: UserProfile) => void;
   onClear: () => void;
   onClearImages: () => void;
   onClearVideos: () => void;
@@ -48,6 +52,8 @@ const formatRelativeActive = (iso?: string): string | null => {
 
 export const AdminPortal = ({
   currentUserId,
+  isMainAdmin,
+  secondAdminUsernames,
   members,
   onlineUserIds,
   lastActiveMap,
@@ -58,6 +64,8 @@ export const AdminPortal = ({
   onUnmuteUser,
   onBanUser,
   onUnbanUser,
+  onToggleSecondAdmin,
+  onResetPassword,
   onClear,
   onClearImages,
   onClearVideos,
@@ -78,12 +86,15 @@ export const AdminPortal = ({
         m.full_name.toLowerCase().includes(q)
       )
       .sort((a, b) => {
+        const aRole = secondAdminUsernames.has(a.username.toLowerCase()) ? 1 : 0;
+        const bRole = secondAdminUsernames.has(b.username.toLowerCase()) ? 1 : 0;
+        if (aRole !== bRole) return bRole - aRole;
         const aOn = onlineUserIds.has(a.id) ? 1 : 0;
         const bOn = onlineUserIds.has(b.id) ? 1 : 0;
         if (aOn !== bOn) return bOn - aOn;
         return a.full_name.localeCompare(b.full_name);
       });
-  }, [members, currentUserId, memberQuery, onlineUserIds]);
+  }, [members, currentUserId, memberQuery, onlineUserIds, secondAdminUsernames]);
 
   return (
     <div className="flex flex-col divide-y divide-white/10 bg-black text-white">
@@ -116,13 +127,16 @@ export const AdminPortal = ({
             No other members have joined yet.
           </p>
         ) : (
-          <div className="space-y-1.5 max-h-[240px] overflow-y-auto pr-0.5">
+          <div className="space-y-1.5 max-h-[280px] overflow-y-auto pr-0.5">
             {otherMembers.map((member) => {
+              const memberKey = member.username.toLowerCase();
               const isOnline = onlineUserIds.has(member.id);
-              const isMuted = mutedUsers.has(member.username.toLowerCase());
-              const isBanned = bannedUsers.has(member.username.toLowerCase());
+              const isMuted = mutedUsers.has(memberKey);
+              const isBanned = bannedUsers.has(memberKey);
+              const isMemberSecondAdmin = secondAdminUsernames.has(memberKey);
+              const canModerate = isMainAdmin || !isMemberSecondAdmin;
               const lastActiveLabel = !isOnline
-                ? formatRelativeActive(lastActiveMap?.[member.username.toLowerCase()])
+                ? formatRelativeActive(lastActiveMap?.[memberKey])
                 : null;
               return (
                 <div
@@ -144,9 +158,16 @@ export const AdminPortal = ({
                       />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="text-[11px] font-semibold text-white truncate leading-tight">
-                        {member.full_name}
-                      </p>
+                      <div className="flex items-center gap-1 min-w-0">
+                        <p className="text-[11px] font-semibold text-white truncate leading-tight">
+                          {member.full_name}
+                        </p>
+                        {isMemberSecondAdmin && (
+                          <span className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-white/10 border border-white/20 text-[8px] font-semibold uppercase tracking-wider text-white shrink-0 leading-none">
+                            <Shield className="w-2 h-2" /> Admin
+                          </span>
+                        )}
+                      </div>
                       <p className="text-[10px] text-neutral-500 truncate leading-tight">
                         @{member.username}
                         {isBanned
@@ -161,35 +182,62 @@ export const AdminPortal = ({
                       </p>
                     </div>
                   </button>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {isMuted ? (
+                  {canModerate && (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {isMuted ? (
+                        <button
+                          onClick={() => onUnmuteUser(member)}
+                          className="flex items-center justify-center gap-1 py-1 rounded-lg text-[10px] font-semibold bg-white text-black hover:bg-neutral-200 transition-colors"
+                        >
+                          <VolumeOn className="w-3 h-3" /> Unmute
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => onMuteUser(member)}
+                          className="flex items-center justify-center gap-1 py-1 rounded-lg text-[10px] font-medium bg-white/5 hover:bg-white/10 text-neutral-300 border border-white/10 transition-colors"
+                        >
+                          <VolumeX className="w-3 h-3" /> Mute
+                        </button>
+                      )}
+                      {isBanned ? (
+                        <button
+                          onClick={() => onUnbanUser(member)}
+                          className="flex items-center justify-center gap-1 py-1 rounded-lg text-[10px] font-semibold bg-white text-black hover:bg-neutral-200 transition-colors"
+                        >
+                          <ShieldCheck className="w-3 h-3" /> Unban
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => onBanUser(member)}
+                          className="flex items-center justify-center gap-1 py-1 rounded-lg text-[10px] font-medium bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/25 transition-colors"
+                        >
+                          <ShieldOff className="w-3 h-3" /> Ban
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  <div className={isMainAdmin && onToggleSecondAdmin ? "grid grid-cols-2 gap-1.5" : ""}>
+                    {isMainAdmin && onToggleSecondAdmin && (
                       <button
-                        onClick={() => onUnmuteUser(member)}
-                        className="flex items-center justify-center gap-1 py-1 rounded-lg text-[10px] font-semibold bg-white text-black hover:bg-neutral-200 transition-colors"
+                        type="button"
+                        onClick={() => onToggleSecondAdmin(member, !isMemberSecondAdmin)}
+                        className={`flex items-center justify-center gap-1 py-1 rounded-lg text-[10px] font-medium transition-colors border ${
+                          isMemberSecondAdmin
+                            ? "bg-white text-black border-white hover:bg-neutral-200 font-semibold"
+                            : "bg-white/5 hover:bg-white/10 text-neutral-200 border-white/15"
+                        }`}
                       >
-                        <VolumeOn className="w-3 h-3" /> Unmute
-                      </button>
-                    ) : (
-                      <button
-                        onClick={() => onMuteUser(member)}
-                        className="flex items-center justify-center gap-1 py-1 rounded-lg text-[10px] font-medium bg-white/5 hover:bg-white/10 text-neutral-300 border border-white/10 transition-colors"
-                      >
-                        <VolumeX className="w-3 h-3" /> Mute
+                        <Shield className="w-3 h-3" />
+                        {isMemberSecondAdmin ? "Demote" : "Make Admin"}
                       </button>
                     )}
-                    {isBanned ? (
+                    {onResetPassword && (
                       <button
-                        onClick={() => onUnbanUser(member)}
-                        className="flex items-center justify-center gap-1 py-1 rounded-lg text-[10px] font-semibold bg-white text-black hover:bg-neutral-200 transition-colors"
+                        type="button"
+                        onClick={() => onResetPassword(member)}
+                        className="w-full flex items-center justify-center gap-1 py-1 rounded-lg text-[10px] font-medium bg-white/5 hover:bg-white/10 text-neutral-200 border border-white/15 transition-colors"
                       >
-                        <ShieldCheck className="w-3 h-3" /> Unban
-                      </button>
-                    ) : (
-                      <button
-                        onClick={() => onBanUser(member)}
-                        className="flex items-center justify-center gap-1 py-1 rounded-lg text-[10px] font-medium bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/25 transition-colors"
-                      >
-                        <ShieldOff className="w-3 h-3" /> Ban
+                        <KeyRound className="w-3 h-3" /> Password
                       </button>
                     )}
                   </div>
